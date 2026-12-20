@@ -1,0 +1,104 @@
+# ak7604dsp (`topway-ak7604-dsp`)
+
+> 🌐 **Language:** **English** | [Türkçe](README.tr.md)
+
+**ak7604dsp** is a **rootless**, dark-themed Android DSP controller and real-time Dynamic Loudness / High-Volume Protection companion app for **Topway TS18** head units equipped with the **AKM AK7604** DSP chip.
+
+It communicates directly with the head unit MCU via Java reflection against Topway's framework `android.tw.john.TWUtil` class — **no root, no Magisk, and no `android.uid.system` (`sharedUserId`) required**.
+
+---
+
+## Verified Hardware & Compatibility
+
+| Component | Verified Value |
+| :--- | :--- |
+| **Platform** | Topway TS18 (Android head unit with `android.tw.john.TWUtil`) |
+| **MCU Version** | `Ts18.1.1-100-10-A5489D-250605` |
+| **DSP Chip** | **AK7604** (chip code `8` parsed from `what=266`) |
+| **Volume Range** | `0..30` steps (live MCU master volume via `what=515`) |
+
+> **Compatibility Notice:**
+> * Other Topway DSP chips (`ROHM`, `AK7602`, `SI47925`, `PT2313`) are **not yet verified**.
+> * Non-Topway head units with an AK7604 chip (e.g., **FYT / UIS7862**, MTK `ICarService`, etc.) will **not** work because they do not provide `android.tw.john.TWUtil`.
+
+---
+
+## Features
+
+* **Customizable Dynamic Loudness (Foreground Service):**
+  * Automatically disables stock fixed loudness (`cmd 37 = 0`), switches to Custom EQ (`cmd 0 = 1`), and listens continuously to live MCU volume (`what=515`).
+  * Computes exact **AK7604 fixed-point 30-byte IIR biquad coefficients** (double-precision on bands `1..8`, single-precision on bands `9..16`, `fs = 48 kHz`, `Q = 1.4`) in real time.
+  * **Low-Volume Slope (`Vol 1 → Vol Start`):** Optional two-stage knee with independent `Vol 1 Peak Bass` and `Vol 1 Peak Treble` (`0.0..+12.0 dB`, `0.5 dB` step).
+  * **Decay Mode:** Choose between **Auto (`Vol Start → Vol End`)** or **Custom Slope (`%1.0..%20.0` per step)**.
+  * **Curve Shape (Gamma):** Adjustable `0.3..3.0` (`1.0` linear, `< 1.0` fast initial drop, `> 1.0` slow initial drop).
+  * **Live `0..+12 dB` Curve Graph:** Real-time `Canvas` chart displaying both Bass and Treble curves, knee point, High-Volume Protection zone, and live MCU volume dot.
+* **High-Volume Protection (Harman Mode — Above `Vol End`):**
+  * **Dynamic HPF:** Smoothly raises Front/Rear HPF from your baseline HPF up to the target (`50–125 Hz`) as volume climbs from `Vol End` to `30` (never lowers below your baseline HPF; immediately restores baseline when volume drops back).
+  * **Sub-Bass Cut (`31–50 Hz`) & Mid-Bass Boost (`80–125 Hz`):** Protects door speakers from over-excursion while keeping punchy mid-bass at high volume (`treble` stays flat `0 dB`).
+* **Detailed Crossover & Subwoofer Controls:**
+  * **Front HPF (`cmd 42`) & Rear HPF (`cmd 43`):** Smooth `0..110` SeekBars with `− / +` fine tuning, debounced MCU writes, and real Hz + raw MCU readout.
+  * **Subwoofer LPF (`cmd 39`):** `25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250 Hz` (`0..10`) SeekBar + `− / +`.
+  * **Sub Level (`cmd 38`, `0..120`)** & **Sub Phase `0° / 180°`** (`cmd 44`, Bit 5 = `32`).
+* **Time Alignment & AK7604 DAC Digital Filter:**
+  * Per-channel delay (`FL/FR/RL/RR/Sub`, `cmd 50..54`, `0..12` steps, `0.5 ms / 17 cm` per step) + one-tap reset.
+  * AK7604 DAC roll-off filter selector (`cmd 55`: Sharp, Slow, Short Delay Sharp, Short Delay Slow).
+* **Auto-Start & Sleep/Wake MCU Resynchronization:**
+  * `BootReceiver` listens to `BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`, and `QUICKBOOT_POWERON`.
+  * `START_STICKY` silent (`IMPORTANCE_LOW`) Foreground Service listens to `ACTION_SCREEN_ON` and `ACTION_USER_PRESENT`, waits `1500 ms` for the MCU to wake, checks/reopens `TWUtil`, refreshes `write(257, 255)`, and re-applies all saved DSP settings and active volume curves.
+
+---
+
+## Installation
+
+1. Download **`ak7604dsp.apk`** from the [GitHub Releases](https://github.com/stqlthd/topway-ak7604-dsp/releases) page and install it on your head unit (`adb install -r ak7604dsp.apk` or via USB file manager).
+2. **Disable Battery Optimization** for `ak7604dsp` in Android Settings so the background service is not killed.
+3. **Add `ak7604dsp` to Topway's Sleep Whitelist** (Head unit Settings → Car Settings / Sleep Whitelist) so the app survives ACC off / deep sleep and resyncs the MCU on wake.
+
+---
+
+## Screenshots
+
+> Screenshots will be placed in [`docs/screenshots/`](docs/screenshots/).
+
+---
+
+## Building from Source (`build.ps1`)
+
+No Gradle wrapper is required — the project compiles directly using the Android SDK (`aapt2`, `d8`, `zipalign`, `apksigner`) and JDK 8+ via PowerShell:
+
+```powershell
+# Default local debug build (auto-detects ANDROID_HOME / JAVA_HOME)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+For release signing, pass your keystore via environment variables (never commit keystores or passwords):
+
+```powershell
+$env:AK7604DSP_KEYSTORE   = "C:\path\to\release.keystore"
+$env:AK7604DSP_KEY_ALIAS  = "your-alias"
+$env:AK7604DSP_STORE_PASS = "your-store-password"
+$env:AK7604DSP_KEY_PASS   = "your-key-password"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+Output APK: `ak7604dsp.apk` (`minSdk 26`, `targetSdk 33`).
+
+---
+
+## Community Compatibility Reports
+
+If you test `ak7604dsp` on another Topway unit, please open an Issue with:
+* Full **MCU version string** (from `what=266`, e.g. `Ts18.1.1-100-10-A5489D-250605`)
+* **DSP chip code** (4th hex char of the 4th segment in `what=266`, e.g. `8 = AK7604`)
+* **Max volume** (`arg2` reported by `what=515`, e.g. `30`)
+* **Android version** (e.g. Android 10 / 12 / 13)
+
+---
+
+## Disclaimer
+
+This software sends hardware DSP/EQ/crossover commands directly to your head unit's MCU. **Use at your own risk.** Excessive bass boost or improper HPF/LPF settings at high volume can damage speakers, amplifiers, or hearing. Start with conservative gain values and test gradually.
+
+## License
+
+Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). Personal and noncommercial use, modification, and development are permitted; commercial use, resale, and commercial distribution are prohibited.

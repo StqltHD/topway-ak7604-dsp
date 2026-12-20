@@ -1,0 +1,104 @@
+# ak7604dsp (`topway-ak7604-dsp`)
+
+> 🌐 **Dil:** [English](README.md) | **Türkçe**
+
+**ak7604dsp**, **AKM AK7604** DSP çipine sahip **Topway TS18** multimedya üniteleri için geliştirilmiş, **root gerektirmeyen**, koyu temalı özel DSP kontrol ve gerçek zamanlı Dinamik Loudness / Yüksek Ses Koruması uygulamasıdır.
+
+Android framework içindeki `android.tw.john.TWUtil` sınıfına Java reflection ile bağlanarak doğrudan MCU ile haberleşir — **root, Magisk veya `android.uid.system` (`sharedUserId`) gerektirmez**.
+
+---
+
+## Doğrulanmış Donanım ve Uyumluluk
+
+| Bileşen | Doğrulanmış Değer |
+| :--- | :--- |
+| **Platform** | Topway TS18 (`android.tw.john.TWUtil` içeren Android multimedya) |
+| **MCU Sürümü** | `Ts18.1.1-100-10-A5489D-250605` |
+| **DSP Çipi** | **AK7604** (`what=266` mesajından okunan çip kodu: `8`) |
+| **Ses Aralığı** | `0..30` kademe (`what=515` üzerinden canlı MCU ana sesi) |
+
+> **Uyumluluk Notu:**
+> * Diğer Topway DSP çipleri (`ROHM`, `AK7602`, `SI47925`, `PT2313`) henüz **doğrulanmamıştır**.
+> * Topway dışı (ör. **FYT / UIS7862**, MTK `ICarService` vb.) AK7604 kullanan cihazlarda `TWUtil` bulunmadığı için bu uygulama **çalışmaz**.
+
+---
+
+## Özellikler
+
+* **Özelleştirilebilir Dinamik Loudness (Foreground Service):**
+  * Açıldığında stok sabit Loudness'ı kapatır (`cmd 37 = 0`), Custom EQ moduna geçer (`cmd 0 = 1`) ve `what=515` üzerinden MCU ana sesini arka planda sürekli dinler.
+  * AK7604'ün **30 baytlık sabit noktalı IIR biquad katsayılarını** (`1..8`. bantlar çift hassasiyet, `9..16`. bantlar tek hassasiyet, `fs = 48 kHz`, `Q = 1.4`) gerçek zamanlı hesaplayıp gönderir.
+  * **Düşük Ses Eğimi (`Vol 1 → Vol Başlangıç`):** İki kademeli eğri için isteğe bağlı `Vol 1 Tepe Bas` ve `Vol 1 Tepe Tiz` (`0.0..+12.0 dB`, `0.5 dB` adım).
+  * **Düşüş Hızı Modu:** **Otomatik (`Başlangıç–Bitiş`)** veya **Özel Eğim (`%1.0..%20.0 / kademe`)**.
+  * **Eğri Şekli (Gamma):** `0.3..3.0` (`1.0` tam doğrusal, `< 1.0` başta hızlı, `> 1.0` başta yavaş).
+  * **Canlı `0..+12 dB` Eğri Grafiği:** Bas (mavi) ve Tiz (turuncu) eğrilerini, kırılma noktasını, Yüksek Ses Koruması bölgesini ve anlık MCU ses noktasını canlı çizen `Canvas` grafik.
+* **Yüksek Ses Koruması (Harman Modu — `Vol Bitiş` Üstü):**
+  * **Dinamik HPF:** Ses `Vol Bitiş`'i geçip `30`'a doğru yükselirken Ön/Arka HPF'yi temel değerden hedefe (`50–125 Hz`) doğrusal olarak yükseltir (temel HPF'nin altına düşürmez; ses indiğinde temel değere geri döner).
+  * **Alt Bas Kısma (`31–50 Hz`) & Mid-Bass Artışı (`80–125 Hz`):** Yüksek seste hoparlör zorlanmasını azaltırken vurucu mid-bass'ı korur (tizler `0 dB` kalır).
+* **Detaylı Kesim Frekansları (Crossover) & Subwoofer:**
+  * **Ön HPF (`cmd 42`) & Arka HPF (`cmd 43`):** `0..110` arası akıcı `SeekBar` + `− / +`, debounce koruması ve gerçek Hz + MCU değeri gösterimi.
+  * **Subwoofer LPF (`cmd 39`):** `25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250 Hz` (`0..10`) `SeekBar` + `− / +`.
+  * **Sub Seviyesi (`cmd 38`, `0..120`)** ve **Sub Faz `0° / 180°`** (`cmd 44`, Bit 5 = `32`).
+* **Zaman Hizalama & AK7604 DAC Dijital Filtresi:**
+  * Kanal bazlı gecikme (`FL/FR/RL/RR/Sub`, `cmd 50..54`, `0..12` adım, `1 adım = 0.5 ms / 17 cm`) ve tek tuşla sıfırlama.
+  * AK7604 DAC roll-off filtre seçici (`cmd 55`: Sharp, Slow, Short Delay Sharp, Short Delay Slow).
+* **Açılışta Otomatik Başlama & Uyku-Uyanma MCU Senkronizasyonu:**
+  * `BootReceiver` ile `BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED` ve `QUICKBOOT_POWERON` yayınlarında otomatik başlar.
+  * `START_STICKY` ve sessiz (`IMPORTANCE_LOW`) ön plan servisi, `ACTION_SCREEN_ON` / `ACTION_USER_PRESENT` sonrası `1500 ms` bekleyip `TWUtil` bağlantısını doğrular/yeniler, `write(257, 255)` gönderir ve kayıtlı tüm DSP ayarlarını + aktif ses eğrisini MCU'ya yeniden uygular.
+
+---
+
+## Kurulum
+
+1. Güncel **`ak7604dsp.apk`** dosyasını [GitHub Releases](https://github.com/stqlthd/topway-ak7604-dsp/releases) sayfasından indirip teybe kurun (`adb install -r ak7604dsp.apk` veya USB dosya yöneticisi ile).
+2. Arka plan servisinin kapatılmaması için Android Ayarları'ndan `ak7604dsp` için **pil optimizasyonunu / kısıtlamasını kaldırın**.
+3. Kontağı kapatıp açtıktan (uyku modundan uyandıktan) sonra MCU senkronizasyonunun kesintisiz çalışması için `ak7604dsp` uygulamasını **Topway Uyku Beyaz Listesine (Sleep Whitelist)** ekleyin.
+
+---
+
+## Ekran Görüntüleri
+
+> Ekran görüntüleri [`docs/screenshots/`](docs/screenshots/) klasörüne eklenecektir.
+
+---
+
+## Kaynak Koddan Derleme (`build.ps1`)
+
+Gradle gerektirmez; doğrudan Android SDK (`aapt2`, `d8`, `zipalign`, `apksigner`) ve JDK 8+ ile PowerShell üzerinden derlenir:
+
+```powershell
+# Yerel hata ayıklama (debug) derlemesi (ANDROID_HOME / JAVA_HOME otomatik algılanır)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+Sürüm (release) imzası için anahtar bilgilerini ortam değişkenleriyle verin (keystore ve şifreleri asla repoya eklemeyin):
+
+```powershell
+$env:AK7604DSP_KEYSTORE   = "C:\yol\release.keystore"
+$env:AK7604DSP_KEY_ALIAS  = "alias-adiniz"
+$env:AK7604DSP_STORE_PASS = "keystore-sifresi"
+$env:AK7604DSP_KEY_PASS   = "anahtar-sifresi"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+Çıktı APK: `ak7604dsp.apk` (`minSdk 26`, `targetSdk 33`).
+
+---
+
+## Topluluk Uyumluluk Geri Bildirimi
+
+Uygulamayı farklı bir Topway ünitede denerseniz lütfen şu bilgilerle bir Issue açın:
+* Tam **MCU sürüm metni** (`what=266`, ör. `Ts18.1.1-100-10-A5489D-250605`)
+* **DSP çip kodu** (`what=266` içindeki 4. parçanın 4. hex karakteri, ör. `8 = AK7604`)
+* **Maksimum ses değeri** (`what=515` `arg2`, ör. `30`)
+* **Android sürümü** (ör. Android 10 / 12 / 13)
+
+---
+
+## Sorumluluk Reddi
+
+Bu yazılım doğrudan araç multimedya ünitesinin MCU'suna donanım DSP/EQ/kesim komutları gönderir. **Kullanım tamamen kendi sorumluluğunuzdadır.** Yüksek seste aşırı bas artışı veya hatalı HPF/LPF ayarları hoparlörlerinize, amfinize veya işitme sağlığınıza zarar verebilir. Düşük değerlerle başlayıp kademeli test etmeniz önerilir.
+
+## Lisans
+
+[PolyForm Noncommercial License 1.0.0](LICENSE) altında lisanslanmıştır. Kişisel ve ticari olmayan kullanım, değiştirme ve geliştirme serbesttir; satış ve ticari dağıtım yasaktır.

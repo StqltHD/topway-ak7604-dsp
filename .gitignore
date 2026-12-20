@@ -1,0 +1,39 @@
+# Build outputs & binaries
+*.apk
+*.apk.idsig
+*.aab
+*.dex
+*.class
+build/
+out/
+bin/
+obj/
+
+# Signing keys, certificates & local secrets
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+signing.properties
+local.properties
+
+# Firmware, boot images & decompiled vendor sources
+*.img
+*.bin
+src_eq/
+src_carsound/
+src_twcore/
+src_twcoreservice/
+src_uart/
+TWUtilTest/
+
+# IDE, Gradle & logs
+.gradle/
+.idea/
+*.iml
+*.log
+.DS_Store
+Thumbs.db
