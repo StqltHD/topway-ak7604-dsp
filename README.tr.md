@@ -25,16 +25,20 @@ Android framework içindeki `android.tw.john.TWUtil` sınıfına Java reflection
 
 ## Özellikler
 
-* **Özelleştirilebilir Dinamik Loudness (Foreground Service):**
-  * Açıldığında stok sabit Loudness'ı kapatır (`cmd 37 = 0`), Custom EQ moduna geçer (`cmd 0 = 1`) ve `what=515` üzerinden MCU ana sesini arka planda sürekli dinler.
+* **Özelleştirilebilir Dinamik Loudness (Foreground Service — `+20 dB`'ye kadar Bas):**
+  * Custom EQ moduna geçer (`cmd 0 = 1`) ve `what=515` üzerinden MCU ana sesini arka planda sürekli dinler.
   * AK7604'ün **30 baytlık sabit noktalı IIR biquad katsayılarını** (`1..8`. bantlar çift hassasiyet, `9..16`. bantlar tek hassasiyet, `fs = 48 kHz`, `Q = 1.4`) gerçek zamanlı hesaplayıp gönderir.
-  * **Düşük Ses Eğimi (`Vol 1 → Vol Başlangıç`):** İki kademeli eğri için isteğe bağlı `Vol 1 Tepe Bas` ve `Vol 1 Tepe Tiz` (`0.0..+12.0 dB`, `0.5 dB` adım).
+  * **Otomatik Hardware Loudness Üst Üste Bindirme (`0..+20 dB` Bas, Headroom Shift Yok):** Orta sesleri/vokalleri kısmadan çalışır. `+12 dB`'ye kadar yalnızca EQ (`±12 dB`) kullanılır ve dahili Hardware Loudness kapalı (`write(257, 37, 0)`) kalır; `+12 dB` aşıldığında otomatik olarak Hardware Loudness Düşük (`cmd 37 = 1`, `12.1..+16 dB`) ve Yüksek (`cmd 37 = 2`, `16.1..+20 dB`) kademeleri EQ üzerine bindirilir, ses yükselince veya Yüksek Ses Koruması devreye girince otomatik kapatılır (önbellekli spam koruması).
+  * **Düşük Ses Eğimi (`Vol 1 → Vol Başlangıç`):** İki kademeli eğri için isteğe bağlı `Vol 1 Tepe Bas` (`0.0..+20.0 dB`) ve `Vol 1 Tepe Tiz` (`0.0..+12.0 dB`, `0.5 dB` adım).
   * **Düşüş Hızı Modu:** **Otomatik (`Başlangıç–Bitiş`)** veya **Özel Eğim (`%1.0..%20.0 / kademe`)**.
   * **Eğri Şekli (Gamma):** `0.3..3.0` (`1.0` tam doğrusal, `< 1.0` başta hızlı, `> 1.0` başta yavaş).
-  * **Canlı `0..+12 dB` Eğri Grafiği:** Bas (mavi) ve Tiz (turuncu) eğrilerini, kırılma noktasını, Yüksek Ses Koruması bölgesini ve anlık MCU ses noktasını canlı çizen `Canvas` grafik.
+  * **Canlı `0..+20 dB` Eğri Grafiği:** Bas (mavi) ve Tiz (turuncu) eğrilerini, `+12 dB` HW Loudness eşik çizgisini, kırılma noktasını, Yüksek Ses Koruması bölgesini ve anlık MCU ses noktasını canlı çizen `Canvas` grafik.
 * **Yüksek Ses Koruması (Harman Modu — `Vol Bitiş` Üstü):**
-  * **Dinamik HPF:** Ses `Vol Bitiş`'i geçip `30`'a doğru yükselirken Ön/Arka HPF'yi temel değerden hedefe (`50–125 Hz`) doğrusal olarak yükseltir (temel HPF'nin altına düşürmez; ses indiğinde temel değere geri döner).
+  * **Dinamik HPF (`40–125 Hz`):** Ses `Vol Bitiş`'i geçip `30`'a doğru yükselirken Ön/Arka HPF'yi temel değerden hedefe (`40–125 Hz`) doğrusal olarak yükseltir (temel HPF'nin altına düşürmez; ses indiğinde temel değere geri döner).
   * **Alt Bas Kısma (`31–50 Hz`) & Mid-Bass Artışı (`80–125 Hz`):** Yüksek seste hoparlör zorlanmasını azaltırken vurucu mid-bass'ı korur (tizler `0 dB` kalır).
+* **Ayrı "Bas / Tiz" (Tone) Sekmesi:**
+  * Sade, araç ekranına uygun **Bas (`-12.0..+12.0 dB`)** ve **Tiz (`-12.0..+12.0 dB`)** sürgüleri (`0.5 dB` adımlı, `− / +` butonlu) ve tek dokunuşla **Sıfırla (`0.0 dB`)** düğmesi.
+  * Dinamik Loudness ve Yüksek Ses Koruması ile tek merkezi EQ hesabında ofset olarak birleşir (orta sesler kısılmaz, MCU `±12 dB` sınırında kırpılır), `SharedPreferences` içinde saklanır ve `BOOT_COMPLETED` / uyku-uyanma sonrası otomatik geri yüklenir.
 * **Detaylı Kesim Frekansları (Crossover) & Subwoofer:**
   * **Ön HPF (`cmd 42`) & Arka HPF (`cmd 43`):** `0..110` arası akıcı `SeekBar` + `− / +`, debounce koruması ve gerçek Hz + MCU değeri gösterimi.
   * **Subwoofer LPF (`cmd 39`):** `25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250 Hz` (`0..10`) `SeekBar` + `− / +`.

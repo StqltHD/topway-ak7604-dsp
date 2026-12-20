@@ -12,38 +12,39 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Shared reflection wrapper around android.tw.john.TWUtil and live AK7604 DSP state.
- * Manages Crossover, Customizable Dynamic Loudness (Auto / Custom % Slope + Gamma Curve),
- * High-Volume Protection (Dynamic HPF + Mid-Bass), Time Alignment, DAC filter,
- * boot persistence, and wake-from-sleep MCU resynchronization.
+ * - Dynamic Loudness up to +20.0 dB Bass (stacks EQ 0..+12 dB with Hardware Loudness cmd 37=0/1/2, NO headroom shift)
+ * - High-Volume Protection (Dynamic HPF 40..125 Hz + Sub-Bass Cut + Mid-Bass Boost)
+ * - Separate Bass / Treble Tone offset (-12..+12 dB) merged into unified EQ calculation
+ * - Boot persistence and wake-from-sleep MCU resynchronization
  */
 public final class TwDspManager {
     private static final String TAG = "ak7604dsp";
     private static final String PREFS = "ts18_dsp_prefs";
 
-    // Existing Dynamic Loudness keys (preserved)
+    // Dynamic Loudness keys
     private static final String KEY_LOUD_ON = "dyn_loud_on";
-    private static final String KEY_MAX_BASS_HALF = "dyn_max_bass_half";     // 0..24 -> 0.0..12.0 dB
+    private static final String KEY_MAX_BASS_HALF = "dyn_max_bass_half";     // 0..40 -> 0.0..20.0 dB
     private static final String KEY_MAX_TREBLE_HALF = "dyn_max_treble_half"; // 0..24 -> 0.0..12.0 dB
     private static final String KEY_VOL_START = "dyn_vol_start";             // 1..25
     private static final String KEY_VOL_END = "dyn_vol_end";                 // 5..30
+    private static final String KEY_CUSTOM_SLOPE_ON = "dyn_custom_slope_on";
+    private static final String KEY_STEP_PCT_HALF = "dyn_step_pct_half";     // 2..40 -> 1.0..20.0%
+    private static final String KEY_GAMMA_TENTH = "dyn_gamma_tenth";         // 3..30 -> 0.3..3.0
+    private static final String KEY_LOW_SLOPE_ON = "dyn_low_slope_on";
+    private static final String KEY_VOL1_BASS_HALF = "dyn_vol1_bass_half";   // 0..40 -> 0.0..20.0 dB
+    private static final String KEY_VOL1_TREBLE_HALF = "dyn_vol1_treb_half"; // 0..24 -> 0.0..12.0 dB
 
-    // New Dynamic Loudness slope & gamma curve keys
-    private static final String KEY_CUSTOM_SLOPE_ON = "dyn_custom_slope_on"; // false=Auto, true=Custom %/step
-    private static final String KEY_STEP_PCT_HALF = "dyn_step_pct_half";     // 2..40 -> 1.0..20.0% (default 12 = 6.0%)
-    private static final String KEY_GAMMA_TENTH = "dyn_gamma_tenth";         // 3..30 -> 0.3..3.0 (default 10 = 1.0)
-
-    // Low-volume slope (Vol 1 -> Vol Start) keys
-    private static final String KEY_LOW_SLOPE_ON = "dyn_low_slope_on";       // default false
-    private static final String KEY_VOL1_BASS_HALF = "dyn_vol1_bass_half";   // 0..24 -> 0.0..12.0 dB (default 24 = +12.0)
-    private static final String KEY_VOL1_TREBLE_HALF = "dyn_vol1_treb_half"; // 0..24 -> 0.0..12.0 dB (default min(24, maxTreb+4))
-
-    // High-Volume Protection keys (preserved)
+    // High-Volume Protection keys
     private static final String KEY_PROT_ON = "hv_prot_on";
-    private static final String KEY_PROT_TARGET_HPF = "hv_prot_target_hpf";  // 40..80 (50..125 Hz)
+    private static final String KEY_PROT_TARGET_HPF = "hv_prot_target_hpf";  // 30..80 (40..125 Hz)
     private static final String KEY_PROT_SUB_CUT_HALF = "hv_prot_sub_half";  // 0..18 -> 0.0..-9.0 dB
     private static final String KEY_PROT_MID_HALF = "hv_prot_mid_half";      // 0..12 -> 0.0..+6.0 dB
 
-    // Auto-start & full DSP parameter persistence keys (preserved)
+    // Tone (Bas / Tiz) offset keys
+    private static final String KEY_TONE_BASS_HALF = "tone_bass_half";       // -24..+24 -> -12.0..+12.0 dB
+    private static final String KEY_TONE_TREBLE_HALF = "tone_treble_half";   // -24..+24 -> -12.0..+12.0 dB
+
+    // Auto-start & full DSP parameter persistence keys
     private static final String KEY_AUTO_START = "auto_start_boot";
     private static final String KEY_BASE_FRONT_HPF = "base_front_hpf";
     private static final String KEY_BASE_REAR_HPF = "base_rear_hpf";
@@ -107,8 +108,8 @@ public final class TwDspManager {
     public volatile int subLpfIdx = 8;         // cmd 39 (bArr[38]), 0..10
     public volatile int baseFrontHpf = 0;      // User baseline Front HPF (0..110)
     public volatile int baseRearHpf = 0;       // User baseline Rear HPF (0..110)
-    public volatile int activeFrontHpf = 0;    // Actual Front HPF currently applied to MCU (cmd 42)
-    public volatile int activeRearHpf = 0;     // Actual Rear HPF currently applied to MCU (cmd 43)
+    public volatile int activeFrontHpf = 0;    // Actual Front HPF applied to MCU (cmd 42)
+    public volatile int activeRearHpf = 0;     // Actual Rear HPF applied to MCU (cmd 43)
     public volatile int phaseBitmask = 0;      // cmd 44 (bArr[43]), Bit5 (32) = Sub 180°
     public final int[] delays = new int[5];    // cmd 50..54 (bArr[49..53]), 0..12
     public volatile int dacFilter = 0;         // cmd 55 (bArr[54]), 0..3
@@ -119,42 +120,48 @@ public final class TwDspManager {
 
     // Customizable Dynamic Loudness state
     public volatile boolean dynLoudEnabled;
-    public volatile int maxBassHalfDb;    // 0..24 (0.0..12.0 dB in 0.5 dB steps)
-    public volatile int maxTrebleHalfDb;  // 0..24 (0.0..12.0 dB in 0.5 dB steps)
-    public volatile int volStart;         // 1..25
-    public volatile int volEnd;           // 5..30 (always >= volStart)
-    public volatile boolean customSlopeEnabled; // false=Otomatik, true=Özel Eğim (%/kademe)
-    public volatile int stepPctHalf;      // 2..40 (1.0%..20.0% in 0.5% steps, default 12 = 6.0%)
-    public volatile int gammaTenth;       // 3..30 (0.3..3.0 in 0.1 steps, default 10 = 1.0)
-    public volatile boolean lowSlopeEnabled; // false=0..volStart düz, true=Vol1->volStart eğimli
-    public volatile int vol1BassHalfDb;      // 0..24 (>= maxBassHalfDb)
-    public volatile int vol1TrebleHalfDb;    // 0..24 (>= maxTrebleHalfDb)
+    public volatile int maxBassHalfDb;         // 0..40 (0.0..20.0 dB in 0.5 dB steps)
+    public volatile int maxTrebleHalfDb;       // 0..24 (0.0..12.0 dB in 0.5 dB steps)
+    public volatile int volStart;              // 1..25
+    public volatile int volEnd;                // 5..30 (always >= volStart)
+    public volatile boolean customSlopeEnabled;
+    public volatile int stepPctHalf;           // 2..40 (1.0%..20.0%)
+    public volatile int gammaTenth;            // 3..30 (0.3..3.0)
+    public volatile boolean lowSlopeEnabled;
+    public volatile int vol1BassHalfDb;        // 0..40 (>= maxBassHalfDb)
+    public volatile int vol1TrebleHalfDb;      // 0..24 (>= maxTrebleHalfDb)
 
     // High-Volume Protection (Dynamic HPF + Mid-Bass / Harman Mode)
     public volatile boolean highVolProtEnabled;
-    public volatile int protTargetHpf;      // 40..80 (50..125 Hz), default 60 (80 Hz)
-    public volatile int protSubCutHalfDb;   // 0..18 (0.0..-9.0 dB), default 6 (-3.0 dB)
-    public volatile int protMidBassHalfDb;  // 0..12 (0.0..+6.0 dB), default 5 (+2.5 dB)
+    public volatile int protTargetHpf;         // 30..80 (40..125 Hz), default 60 (80 Hz)
+    public volatile int protSubCutHalfDb;      // 0..18 (0.0..-9.0 dB), default 6 (-3.0 dB)
+    public volatile int protMidBassHalfDb;     // 0..12 (0.0..+6.0 dB), default 5 (+2.5 dB)
+
+    // Tone (Bas / Tiz) offset (-12.0..+12.0 dB)
+    public volatile int toneBassHalfDb;        // -24..+24
+    public volatile int toneTrebleHalfDb;      // -24..+24
 
     // Live applied telemetry
-    public volatile double appliedLoudRatio = 0.0d;  // 0.0..1.0
-    public volatile double appliedBassDb = 0.0d;
-    public volatile double appliedTrebleDb = 0.0d;
-    public volatile double appliedSubCutDb = 0.0d;   // negative (0.0 .. -9.0)
-    public volatile double appliedMidBassDb = 0.0d;  // positive (0.0 .. +6.0)
+    public volatile double appliedLoudRatio = 0.0d;
+    public volatile double appliedBassDb = 0.0d;     // total loudness bass target (0..20 dB)
+    public volatile double appliedTrebleDb = 0.0d;   // total loudness treble target (0..12 dB)
+    public volatile double appliedSubCutDb = 0.0d;
+    public volatile double appliedMidBassDb = 0.0d;
+    public volatile int appliedHwLoudLevel = 0;      // 0=OFF, 1=Low (~+4 dB), 2=High (~+8 dB)
 
     // Spam guards for MCU writes
     private int lastSentFrontHpf = Integer.MIN_VALUE;
     private int lastSentRearHpf = Integer.MIN_VALUE;
+    private int lastSentHwLoud = Integer.MIN_VALUE;
     private final int[] lastSentBandTenths = {
             Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE,
             Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE
     };
     private boolean eqModeForced = false;
-    private boolean hadActiveDynamicEq = false;
+    private boolean hadActiveManagedEq = false;
     private volatile boolean pendingWakeApply = false;
 
-    // Debounced write runnables so dragging SeekBars never floods MCU
+    // Debounced write runnables
     private final Runnable sendFrontHpfTask = new Runnable() {
         @Override
         public void run() {
@@ -204,7 +211,7 @@ public final class TwDspManager {
         autoStartEnabled = prefs.getBoolean(KEY_AUTO_START, true);
 
         dynLoudEnabled = prefs.getBoolean(KEY_LOUD_ON, false);
-        maxBassHalfDb = clamp(prefs.getInt(KEY_MAX_BASS_HALF, 12), 0, 24);
+        maxBassHalfDb = clamp(prefs.getInt(KEY_MAX_BASS_HALF, 12), 0, 40);
         maxTrebleHalfDb = clamp(prefs.getInt(KEY_MAX_TREBLE_HALF, 7), 0, 24);
         volStart = clamp(prefs.getInt(KEY_VOL_START, 10), 1, 25);
         volEnd = clamp(prefs.getInt(KEY_VOL_END, 22), 5, 30);
@@ -212,12 +219,12 @@ public final class TwDspManager {
             volEnd = volStart;
         }
         customSlopeEnabled = prefs.getBoolean(KEY_CUSTOM_SLOPE_ON, false);
-        stepPctHalf = clamp(prefs.getInt(KEY_STEP_PCT_HALF, 12), 2, 40); // default 6.0%
-        gammaTenth = clamp(prefs.getInt(KEY_GAMMA_TENTH, 10), 3, 30);    // default 1.0
+        stepPctHalf = clamp(prefs.getInt(KEY_STEP_PCT_HALF, 12), 2, 40);
+        gammaTenth = clamp(prefs.getInt(KEY_GAMMA_TENTH, 10), 3, 30);
 
         lowSlopeEnabled = prefs.getBoolean(KEY_LOW_SLOPE_ON, false);
-        int defVol1Treble = Math.min(24, maxTrebleHalfDb + 4); // min(12.0, maksTiz + 2.0)
-        vol1BassHalfDb = clamp(prefs.getInt(KEY_VOL1_BASS_HALF, 24), 0, 24);
+        int defVol1Treble = Math.min(24, maxTrebleHalfDb + 4);
+        vol1BassHalfDb = clamp(prefs.getInt(KEY_VOL1_BASS_HALF, 24), 0, 40);
         vol1TrebleHalfDb = clamp(prefs.getInt(KEY_VOL1_TREBLE_HALF, defVol1Treble), 0, 24);
         if (vol1BassHalfDb < maxBassHalfDb) {
             vol1BassHalfDb = maxBassHalfDb;
@@ -227,9 +234,12 @@ public final class TwDspManager {
         }
 
         highVolProtEnabled = prefs.getBoolean(KEY_PROT_ON, false);
-        protTargetHpf = clamp(prefs.getInt(KEY_PROT_TARGET_HPF, 60), 40, 80);
+        protTargetHpf = clamp(prefs.getInt(KEY_PROT_TARGET_HPF, 60), 30, 80); // 40..125 Hz
         protSubCutHalfDb = clamp(prefs.getInt(KEY_PROT_SUB_CUT_HALF, 6), 0, 18);
         protMidBassHalfDb = clamp(prefs.getInt(KEY_PROT_MID_HALF, 5), 0, 12);
+
+        toneBassHalfDb = clamp(prefs.getInt(KEY_TONE_BASS_HALF, 0), -24, 24);
+        toneTrebleHalfDb = clamp(prefs.getInt(KEY_TONE_TREBLE_HALF, 0), -24, 24);
 
         if (prefs.contains(KEY_BASE_FRONT_HPF)) {
             baseFrontHpf = clamp(prefs.getInt(KEY_BASE_FRONT_HPF, 0), 0, 110);
@@ -276,6 +286,8 @@ public final class TwDspManager {
                 .putInt(KEY_PROT_TARGET_HPF, protTargetHpf)
                 .putInt(KEY_PROT_SUB_CUT_HALF, protSubCutHalfDb)
                 .putInt(KEY_PROT_MID_HALF, protMidBassHalfDb)
+                .putInt(KEY_TONE_BASS_HALF, toneBassHalfDb)
+                .putInt(KEY_TONE_TREBLE_HALF, toneTrebleHalfDb)
                 .apply();
     }
 
@@ -287,6 +299,10 @@ public final class TwDspManager {
         autoStartEnabled = enabled;
         savePrefs();
         notifyListeners();
+    }
+
+    public boolean hasToneOffset() {
+        return toneBassHalfDb != 0 || toneTrebleHalfDb != 0;
     }
 
     public boolean isAnyDynamicFeatureEnabled() {
@@ -315,6 +331,14 @@ public final class TwDspManager {
 
     public double getVol1TrebleDb() {
         return vol1TrebleHalfDb * 0.5d;
+    }
+
+    public double getToneBassDb() {
+        return toneBassHalfDb * 0.5d;
+    }
+
+    public double getToneTrebleDb() {
+        return toneTrebleHalfDb * 0.5d;
     }
 
     public double getStepPercent() {
@@ -365,6 +389,7 @@ public final class TwDspManager {
     private synchronized void resetSendCaches() {
         lastSentFrontHpf = Integer.MIN_VALUE;
         lastSentRearHpf = Integer.MIN_VALUE;
+        lastSentHwLoud = Integer.MIN_VALUE;
         for (int i = 0; i < lastSentBandTenths.length; i++) {
             lastSentBandTenths[i] = Integer.MIN_VALUE;
         }
@@ -419,7 +444,7 @@ public final class TwDspManager {
             opened = true;
             statusText = "TWUtil Bağlı";
             requestSync();
-            if (isAnyDynamicFeatureEnabled() && mcuVol >= 0) {
+            if ((isAnyDynamicFeatureEnabled() || hasToneOffset()) && mcuVol >= 0) {
                 applyDynamicAudio(mcuVol, true);
             }
             notifyListeners();
@@ -554,7 +579,7 @@ public final class TwDspManager {
             mcuVol = vol;
             boolean forceWake = pendingWakeApply;
             pendingWakeApply = false;
-            if (isAnyDynamicFeatureEnabled() || hadActiveDynamicEq || forceWake) {
+            if (isAnyDynamicFeatureEnabled() || hasToneOffset() || hadActiveManagedEq || forceWake) {
                 applyDynamicAudio(vol, forceWake);
             }
             notifyListeners();
@@ -593,6 +618,12 @@ public final class TwDspManager {
     public static String formatSubLpfLabel(int idx) {
         idx = clamp(idx, 0, 10);
         return SUB_LPF_HZ[idx] + " Hz (" + idx + ")";
+    }
+
+    public static String formatHwLoudLabel(int level) {
+        if (level == 1) return "HW Düşük";
+        if (level == 2) return "HW Yüksek";
+        return "HW Kapalı";
     }
 
     // --- Crossover & Sub controls ---
@@ -693,6 +724,27 @@ public final class TwDspManager {
         notifyListeners();
     }
 
+    // --- Tone (Bas / Tiz) offset setters ---
+
+    public void setToneBassHalfDb(int halfDb, boolean immediate) {
+        toneBassHalfDb = clamp(halfDb, -24, 24);
+        savePrefs();
+        scheduleDynamicApply(immediate);
+    }
+
+    public void setToneTrebleHalfDb(int halfDb, boolean immediate) {
+        toneTrebleHalfDb = clamp(halfDb, -24, 24);
+        savePrefs();
+        scheduleDynamicApply(immediate);
+    }
+
+    public void resetTone() {
+        toneBassHalfDb = 0;
+        toneTrebleHalfDb = 0;
+        savePrefs();
+        scheduleDynamicApply(true);
+    }
+
     // --- Dynamic Loudness setters ---
 
     public void setDynamicLoudnessEnabled(boolean enabled) {
@@ -700,7 +752,6 @@ public final class TwDspManager {
         savePrefs();
         uiHandler.removeCallbacks(sendDynamicTask);
         if (enabled) {
-            write3(257, 37, 0);
             write3(257, 0, 1);
             eqModeForced = true;
         }
@@ -710,7 +761,7 @@ public final class TwDspManager {
     }
 
     public void setMaxBassHalfDb(int halfDb, boolean immediate) {
-        maxBassHalfDb = clamp(halfDb, 0, 24);
+        maxBassHalfDb = clamp(halfDb, 0, 40);
         if (vol1BassHalfDb < maxBassHalfDb) {
             vol1BassHalfDb = maxBassHalfDb;
         }
@@ -738,7 +789,7 @@ public final class TwDspManager {
     }
 
     public void setVol1BassHalfDb(int halfDb, boolean immediate) {
-        int v = clamp(halfDb, 0, 24);
+        int v = clamp(halfDb, 0, 40);
         if (v < maxBassHalfDb) {
             v = maxBassHalfDb;
         }
@@ -810,7 +861,7 @@ public final class TwDspManager {
     }
 
     public void setProtTargetHpf(int val, boolean immediate) {
-        protTargetHpf = clamp(val, 40, 80);
+        protTargetHpf = clamp(val, 30, 80); // 40..125 Hz
         savePrefs();
         scheduleDynamicApply(immediate);
     }
@@ -839,16 +890,8 @@ public final class TwDspManager {
         notifyListeners();
     }
 
-    // --- Core Curves & Unified Dynamic Audio Application ---
+    // --- Core Curves & Hardware Loudness Stacking (NO Headroom Shift) ---
 
-    /**
-     * Computes remaining loudness ratio (0.0 .. 1.0) at a given volume:
-     * - vol <= volStart -> 1.0 (100%)
-     * - Auto mode: t = (vol - volStart) / (volEnd - volStart)
-     * - Custom slope mode: t = ((vol - volStart) * stepPercent) / 100.0
-     * - Gamma curve: kalanOran = 1.0 - Math.pow(t, gamma)
-     * - Zeroed when High-Volume Protection is enabled and vol > volEnd (no clash).
-     */
     public double loudnessFactorForVolume(double vol) {
         if (highVolProtEnabled && vol > volEnd) {
             return 0.0d;
@@ -874,13 +917,6 @@ public final class TwDspManager {
         return ratio;
     }
 
-    /**
-     * Two-stage Dynamic Loudness dB calculation for Bass:
-     * - Low-Volume Slope ON & vol <= 1 -> vol1BassDb
-     * - Low-Volume Slope ON & 1 < vol <= volStart -> linear from vol1BassDb down to maxBassDb
-     * - Low-Volume Slope OFF & vol <= volStart -> flat maxBassDb
-     * - vol > volStart -> maxBassDb * loudnessFactorForVolume(vol)
-     */
     public double computeLoudnessBassDb(double vol) {
         if (highVolProtEnabled && vol > volEnd) {
             return 0.0d;
@@ -923,6 +959,22 @@ public final class TwDspManager {
         return maxT * loudnessFactorForVolume(vol);
     }
 
+    /**
+     * Determines AK7604 hardware loudness state (cmd 37: 0=OFF, 1=Low ~+4dB, 2=High ~+8dB)
+     * when Dynamic Loudness target bass exceeds EQ's +12.0 dB limit — without shifting mids down.
+     */
+    private static int hwLoudLevelForTargetBass(double targetBassDb) {
+        if (targetBassDb > 16.0d) return 2; // High (~+8 dB HW) + EQ (8.1..12.0 dB)
+        if (targetBassDb > 12.0d) return 1; // Low  (~+4 dB HW) + EQ (8.1..12.0 dB)
+        return 0;                           // OFF  (0 dB HW)   + EQ (0.0..12.0 dB)
+    }
+
+    private static double eqBassAfterHwLoud(double targetBassDb, int hwLevel) {
+        if (hwLevel == 2) return clampDb(targetBassDb - 8.0d);
+        if (hwLevel == 1) return clampDb(targetBassDb - 4.0d);
+        return clampDb(targetBassDb);
+    }
+
     public double protectionRatioForVolume(int vol) {
         if (!highVolProtEnabled || vol <= volEnd) return 0.0d;
         double denom = Math.max(1.0d, (double) (30 - volEnd));
@@ -948,6 +1000,7 @@ public final class TwDspManager {
             appliedLoudRatio = 0.0d;
             appliedBassDb = 0.0d;
             appliedTrebleDb = 0.0d;
+            appliedHwLoudLevel = 0;
             double r = protectionRatioForVolume(vol);
             appliedSubCutDb = -getProtSubCutDb() * r;
             appliedMidBassDb = getProtMidBassDb() * r;
@@ -958,10 +1011,12 @@ public final class TwDspManager {
                 appliedLoudRatio = loudnessFactorForVolume(vol);
                 appliedBassDb = computeLoudnessBassDb(vol);
                 appliedTrebleDb = computeLoudnessTrebleDb(vol);
+                appliedHwLoudLevel = hwLoudLevelForTargetBass(appliedBassDb);
             } else {
                 appliedLoudRatio = 0.0d;
                 appliedBassDb = 0.0d;
                 appliedTrebleDb = 0.0d;
+                appliedHwLoudLevel = 0;
             }
         }
     }
@@ -982,6 +1037,11 @@ public final class TwDspManager {
         }
     }
 
+    /**
+     * Unified central EQ + Hardware Loudness + Dynamic HPF calculation.
+     * Merges Dynamic Loudness / High-Volume Protection with Tone (Bass/Treble) offsets
+     * and clamps every EQ band strictly to MCU's +-12.0 dB range without headroom shifting mids.
+     */
     public synchronized void applyDynamicAudio(int vol, boolean force) {
         // 1. Dynamic HPF (or restore to baseFrontHpf / baseRearHpf)
         int wantF = computeDesiredHpf(baseFrontHpf, vol);
@@ -997,14 +1057,16 @@ public final class TwDspManager {
             write3(257, 43, wantR);
         }
 
-        // 2. Dynamic EQ (Bands: 1=35Hz, 2=50Hz, 3=80Hz, 4=125Hz, 15=12.5kHz, 16=16kHz)
+        // 2. Dynamic Loudness / High-Volume Protection + Hardware Loudness stacking
         double[] gains = new double[6];
-        boolean anyActive = isAnyDynamicFeatureEnabled();
+        int wantHwLoud = 0;
+        boolean managedActive = isAnyDynamicFeatureEnabled() || hasToneOffset();
 
         if (highVolProtEnabled && vol > volEnd) {
             appliedLoudRatio = 0.0d;
             appliedBassDb = 0.0d;
             appliedTrebleDb = 0.0d;
+            wantHwLoud = 0;
             double r = protectionRatioForVolume(vol);
             double subCut = -getProtSubCutDb() * r;
             double midBoost = getProtMidBassDb() * r;
@@ -1021,36 +1083,62 @@ public final class TwDspManager {
             appliedMidBassDb = 0.0d;
             if (dynLoudEnabled) {
                 double f = loudnessFactorForVolume(vol);
-                double bass = computeLoudnessBassDb(vol);
-                double treb = computeLoudnessTrebleDb(vol);
-                gains[0] = bass * 1.00d; // 35 Hz
-                gains[1] = bass * 0.85d; // 50 Hz
-                gains[2] = bass * 0.50d; // 80 Hz
-                gains[3] = 0.0d;         // 125 Hz
-                gains[4] = treb * 0.70d; // 12.5 kHz
-                gains[5] = treb * 1.00d; // 16 kHz
+                double totalBass = computeLoudnessBassDb(vol);
+                double totalTreb = computeLoudnessTrebleDb(vol);
+                wantHwLoud = hwLoudLevelForTargetBass(totalBass);
+                double eqBass = eqBassAfterHwLoud(totalBass, wantHwLoud);
+                gains[0] = eqBass * 1.00d;    // 35 Hz
+                gains[1] = eqBass * 0.85d;    // 50 Hz
+                gains[2] = eqBass * 0.50d;    // 80 Hz
+                gains[3] = 0.0d;              // 125 Hz
+                gains[4] = totalTreb * 0.70d; // 12.5 kHz
+                gains[5] = totalTreb * 1.00d; // 16 kHz
                 appliedLoudRatio = f;
-                appliedBassDb = bass;
-                appliedTrebleDb = treb;
+                appliedBassDb = totalBass;
+                appliedTrebleDb = totalTreb;
             } else {
                 appliedLoudRatio = 0.0d;
                 appliedBassDb = 0.0d;
                 appliedTrebleDb = 0.0d;
+                wantHwLoud = 0;
             }
         }
 
-        if (!anyActive && !hadActiveDynamicEq && !force) {
+        // 3. Merge Tone (Bas / Tiz) offsets into central EQ (no mid attenuation, clamped +-12 dB)
+        double toneB = getToneBassDb();
+        double toneT = getToneTrebleDb();
+        if (toneB != 0.0d) {
+            gains[0] += toneB * 1.00d; // 35 Hz
+            gains[1] += toneB * 0.85d; // 50 Hz
+            gains[2] += toneB * 0.50d; // 80 Hz
+        }
+        if (toneT != 0.0d) {
+            gains[4] += toneT * 0.70d; // 12.5 kHz
+            gains[5] += toneT * 1.00d; // 16 kHz
+        }
+        for (int i = 0; i < gains.length; i++) {
+            gains[i] = clampDb(gains[i]);
+        }
+
+        appliedHwLoudLevel = wantHwLoud;
+
+        if (!managedActive && !hadActiveManagedEq && !force) {
             return;
         }
 
-        if (anyActive && (force || !eqModeForced)) {
-            if (dynLoudEnabled) {
-                write3(257, 37, 0);
-            }
+        // Ensure Custom EQ mode
+        if (managedActive && (force || !eqModeForced)) {
             write3(257, 0, 1);
             eqModeForced = true;
         }
 
+        // Cached Hardware Loudness toggle (cmd 37: 0=OFF, 1=Low, 2=High)
+        if (force || wantHwLoud != lastSentHwLoud) {
+            lastSentHwLoud = wantHwLoud;
+            write3(257, 37, wantHwLoud);
+        }
+
+        // Send only changed EQ bands
         for (int i = 0; i < MANAGED_BANDS.length; i++) {
             int tenths = (int) Math.round(gains[i] * 10.0d);
             if (force || tenths != lastSentBandTenths[i]) {
@@ -1059,8 +1147,8 @@ public final class TwDspManager {
             }
         }
 
-        hadActiveDynamicEq = anyActive;
-        if (!anyActive) {
+        hadActiveManagedEq = managedActive;
+        if (!managedActive) {
             eqModeForced = false;
         }
     }
@@ -1103,5 +1191,11 @@ public final class TwDspManager {
 
     private static int clamp(int v, int min, int max) {
         return Math.max(min, Math.min(max, v));
+    }
+
+    private static double clampDb(double db) {
+        if (db < -12.0d) return -12.0d;
+        if (db > 12.0d) return 12.0d;
+        return db;
     }
 }

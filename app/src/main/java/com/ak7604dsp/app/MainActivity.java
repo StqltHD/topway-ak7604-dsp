@@ -47,8 +47,8 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
     // Header & Tabs
     private TextView tvStatus;
     private TextView tvHeaderVol;
-    private final TextView[] tabBtns = new TextView[3];
-    private final View[] tabPages = new View[3];
+    private final TextView[] tabBtns = new TextView[4];
+    private final View[] tabPages = new View[4];
 
     // Tab 0: Crossover SeekBars
     private SeekBar sbSubLpf;
@@ -101,7 +101,13 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
     private TextView tvProtMidBass;
     private Switch swAutoStart;
 
-    // Tab 2: Time Alignment & DAC
+    // Tab 2: Tone (Bas / Tiz)
+    private SeekBar sbToneBass;
+    private TextView tvToneBass;
+    private SeekBar sbToneTreble;
+    private TextView tvToneTreble;
+
+    // Tab 3: Time Alignment & DAC
     private final TextView[] delayValTexts = new TextView[5];
     private final TextView[] dacBtns = new TextView[4];
 
@@ -227,12 +233,12 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tabRowLp.bottomMargin = dp(10);
 
-        String[] tabTitles = {"Kesim (Crossover)", "Dinamik Loudness", "Zaman & DAC"};
-        for (int i = 0; i < 3; i++) {
+        String[] tabTitles = {"Kesim", "Loudness", "Bas / Tiz", "Zaman & DAC"};
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
-            TextView tb = makeButton(tabTitles[i], 15f, dp(50));
+            TextView tb = makeButton(tabTitles[i], 14.5f, dp(50));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), 1f);
-            if (i > 0) lp.leftMargin = dp(8);
+            if (i > 0) lp.leftMargin = dp(6);
             tb.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -248,8 +254,9 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         FrameLayout content = new FrameLayout(this);
         tabPages[0] = wrapScroll(buildCrossoverPage());
         tabPages[1] = wrapScroll(buildLoudnessPage());
-        tabPages[2] = wrapScroll(buildTimeDacPage());
-        for (int i = 0; i < 3; i++) {
+        tabPages[2] = wrapScroll(buildTonePage());
+        tabPages[3] = wrapScroll(buildTimeDacPage());
+        for (int i = 0; i < 4; i++) {
             content.addView(tabPages[i], new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -269,7 +276,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
     }
 
     private void selectTab(int idx) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             tabPages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
             styleButton(tabBtns[i], i == idx, COL_CYAN);
         }
@@ -414,7 +421,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         cCtrl.addView(btnLoudToggle, tLp);
 
         TextView[] bassOut = new TextView[1];
-        sbMaxBass = addSliderBlock(cCtrl, "Maks. Bas Artışı (0.0 – +12.0 dB)", 24, COL_GREEN, bassOut, new SliderCallback() {
+        sbMaxBass = addSliderBlock(cCtrl, "Maks. Bas Artışı (0.0 – +20.0 dB)", 40, COL_GREEN, bassOut, new SliderCallback() {
             @Override
             public void onStep(int delta) {
                 mgr.setMaxBassHalfDb(mgr.maxBassHalfDb + delta, true);
@@ -476,7 +483,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         lowSlopeContainer.setOrientation(LinearLayout.VERTICAL);
 
         TextView[] v1BassOut = new TextView[1];
-        sbVol1Bass = addSliderBlock(lowSlopeContainer, "Vol 1 Tepe Bas (0.0 – +12.0 dB)", 24, COL_GREEN, v1BassOut, new SliderCallback() {
+        sbVol1Bass = addSliderBlock(lowSlopeContainer, "Vol 1 Tepe Bas (0.0 – +20.0 dB)", 40, COL_GREEN, v1BassOut, new SliderCallback() {
             @Override
             public void onStep(int delta) {
                 if (mgr.lowSlopeEnabled) {
@@ -613,9 +620,9 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         tvGamma = gammaOut[0];
         addDivider(cCtrl);
 
-        // 8) Live Loudness Curve Graph (Canvas View, 120 dp height, 0..+12 dB)
+        // 8) Live Loudness Curve Graph (Canvas View, 120 dp height, 0..+20 dB)
         TextView graphLbl = new TextView(this);
-        graphLbl.setText("Canlı Loudness Eğrisi (Ses 0–30  •  Bas: Mavi / Tiz: Turuncu  •  0..+12 dB)");
+        graphLbl.setText("Canlı Loudness Eğrisi (Ses 0–30  •  Bas: Mavi / Tiz: Turuncu  •  0..+20 dB)");
         graphLbl.setTextColor(COL_SUB);
         graphLbl.setTextSize(12.5f);
         graphLbl.setTypeface(Typeface.DEFAULT_BOLD);
@@ -662,9 +669,9 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         swRow.addView(swHighVolProt);
         cProt.addView(swRow);
 
-        // 1) Max Dynamic HPF Target: 50 Hz (40) .. 125 Hz (80) -> progress 0..40
+        // 1) Max Dynamic HPF Target: 40 Hz (30) .. 125 Hz (80) -> progress 0..50
         TextView[] protHpfOut = new TextView[1];
-        sbProtTargetHpf = addSliderBlock(cProt, "Maks. Dinamik HPF Hedefi (50 – 125 Hz)", 40, COL_AMBER, protHpfOut, new SliderCallback() {
+        sbProtTargetHpf = addSliderBlock(cProt, "Maks. Dinamik HPF Hedefi (40 – 125 Hz)", 50, COL_AMBER, protHpfOut, new SliderCallback() {
             @Override
             public void onStep(int delta) {
                 mgr.setProtTargetHpf(mgr.protTargetHpf + delta, true);
@@ -672,7 +679,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
 
             @Override
             public void onProgress(int progress, boolean isStop) {
-                mgr.setProtTargetHpf(progress + 40, isStop);
+                mgr.setProtTargetHpf(progress + 30, isStop);
             }
         });
         tvProtTargetHpf = protHpfOut[0];
@@ -787,7 +794,68 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         return val;
     }
 
-    // ==================== TAB 3: TIME ALIGNMENT & DAC ====================
+    // ==================== TAB 3: TONE (BAS / TİZ) ====================
+
+    private View buildTonePage() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout cTone = makeCard("Bas / Tiz Ton Kontrolü (−12.0 – +12.0 dB)");
+
+        TextView[] tbOut = new TextView[1];
+        sbToneBass = addSliderBlock(cTone, "Bas (−12.0 – +12.0 dB)", 48, COL_GREEN, tbOut, new SliderCallback() {
+            @Override
+            public void onStep(int delta) {
+                mgr.setToneBassHalfDb(mgr.toneBassHalfDb + delta, true);
+            }
+
+            @Override
+            public void onProgress(int progress, boolean isStop) {
+                mgr.setToneBassHalfDb(progress - 24, isStop);
+            }
+        });
+        tvToneBass = tbOut[0];
+        addDivider(cTone);
+
+        TextView[] ttOut = new TextView[1];
+        sbToneTreble = addSliderBlock(cTone, "Tiz (−12.0 – +12.0 dB)", 48, COL_AMBER, ttOut, new SliderCallback() {
+            @Override
+            public void onStep(int delta) {
+                mgr.setToneTrebleHalfDb(mgr.toneTrebleHalfDb + delta, true);
+            }
+
+            @Override
+            public void onProgress(int progress, boolean isStop) {
+                mgr.setToneTrebleHalfDb(progress - 24, isStop);
+            }
+        });
+        tvToneTreble = ttOut[0];
+
+        TextView btnResetTone = makeButton("Sıfırla (0.0 dB)", 15f, dp(48));
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        rLp.topMargin = dp(14);
+        btnResetTone.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mgr.resetTone();
+            }
+        });
+        cTone.addView(btnResetTone, rLp);
+
+        TextView note = new TextView(this);
+        note.setText("Bu ofsetler Dinamik Loudness ve Yüksek Ses Koruması ile tek merkezi EQ hesabında birleşir "
+                + "(orta frekanslar kısılmaz, AK7604 ±12 dB sınırında kırpılır).");
+        note.setTextColor(COL_SUB);
+        note.setTextSize(12.5f);
+        note.setPadding(dp(4), dp(10), dp(4), 0);
+        cTone.addView(note);
+
+        page.addView(cTone, cardLp());
+        return page;
+    }
+
+    // ==================== TAB 4: TIME ALIGNMENT & DAC ====================
 
     private View buildTimeDacPage() {
         LinearLayout page = new LinearLayout(this);
@@ -938,9 +1006,11 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
                 int loudPct = mgr.dynLoudEnabled
                         ? (int) Math.round(mgr.loudnessFactorForVolume(mgr.mcuVol) * 100.0d)
                         : 0;
+                String hwTag = (mgr.appliedHwLoudLevel > 0)
+                        ? ("  |  " + TwDspManager.formatHwLoudLabel(mgr.appliedHwLoudLevel)) : "";
                 tvLoudZone.setText(String.format(Locale.US,
-                        "Ses: %d/%d  |  Loudness: %%%d  |  Bas: +%.1f dB  |  Tiz: +%.1f dB",
-                        mgr.mcuVol, mgr.mcuMaxVol, loudPct, mgr.appliedBassDb, mgr.appliedTrebleDb));
+                        "Ses: %d/%d  |  Loudness: %%%d  |  Bas: +%.1f dB  |  Tiz: +%.1f dB%s",
+                        mgr.mcuVol, mgr.mcuMaxVol, loudPct, mgr.appliedBassDb, mgr.appliedTrebleDb, hwTag));
             }
 
             // Dynamic Loudness controls
@@ -1005,7 +1075,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
             swHighVolProt.setThumbTintList(ColorStateList.valueOf(
                     mgr.highVolProtEnabled ? COL_AMBER : COL_SUB));
 
-            sbProtTargetHpf.setProgress(mgr.protTargetHpf - 40);
+            sbProtTargetHpf.setProgress(mgr.protTargetHpf - 30);
             tvProtTargetHpf.setText(TwDspManager.formatHpfLabel(mgr.protTargetHpf));
 
             sbProtSubCut.setProgress(mgr.protSubCutHalfDb);
@@ -1017,6 +1087,12 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
             swAutoStart.setChecked(mgr.autoStartEnabled);
             swAutoStart.setThumbTintList(ColorStateList.valueOf(
                     mgr.autoStartEnabled ? COL_CYAN : COL_SUB));
+
+            // Tab 2: Tone (Bas / Tiz)
+            sbToneBass.setProgress(mgr.toneBassHalfDb + 24);
+            tvToneBass.setText(String.format(Locale.US, "%+.1f dB", mgr.getToneBassDb()));
+            sbToneTreble.setProgress(mgr.toneTrebleHalfDb + 24);
+            tvToneTreble.setText(String.format(Locale.US, "%+.1f dB", mgr.getToneTrebleDb()));
 
             // Tab 2: Delays & DAC
             for (int i = 0; i < 5; i++) {

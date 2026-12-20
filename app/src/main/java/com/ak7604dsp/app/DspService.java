@@ -173,12 +173,15 @@ public class DspService extends Service implements TwDspManager.StateListener {
                     mgr.appliedMidBassDb);
         } else {
             int loudPct = (int) Math.round(mgr.appliedLoudRatio * 100.0d);
+            String hwTag = (mgr.appliedHwLoudLevel > 0)
+                    ? (" | " + TwDspManager.formatHwLoudLabel(mgr.appliedHwLoudLevel)) : "";
             text = String.format(Locale.US,
-                    "Ses: %s | Loudness: %%%d | Bas: +%.1f dB | Tiz: +%.1f dB",
+                    "Ses: %s | Loudness: %%%d | Bas: +%.1f dB | Tiz: +%.1f dB%s",
                     volStr,
                     loudPct,
                     mgr.appliedBassDb,
-                    mgr.appliedTrebleDb);
+                    mgr.appliedTrebleDb,
+                    hwTag);
         }
 
         Notification.Builder b = (Build.VERSION.SDK_INT >= 26)

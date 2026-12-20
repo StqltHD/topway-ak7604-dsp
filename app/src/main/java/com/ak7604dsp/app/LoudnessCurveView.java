@@ -132,14 +132,16 @@ public class LoudnessCurveView extends View {
         float plotW = Math.max(1f, w - padL - padR);
         float plotH = Math.max(1f, h - padT - padB);
 
-        // Horizontal grid: 0 dB, +6 dB, +12 dB
-        int[] dbTicks = {0, 6, 12};
+        // Horizontal grid: 0 dB, +10 dB, +20 dB (+ subtle +12 dB HW Loudness threshold)
+        int[] dbTicks = {0, 10, 20};
         for (int db : dbTicks) {
-            float y = padT + plotH * (1f - (db / 12f));
+            float y = padT + plotH * (1f - (db / 20f));
             canvas.drawLine(padL, y, padL + plotW, y, pGrid);
             String lbl = (db == 0) ? "0 dB" : ("+" + db);
             canvas.drawText(lbl, 5f * d, y + 3.5f * d, pText);
         }
+        float yHw = padT + plotH * (1f - (12f / 20f));
+        canvas.drawLine(padL, yHw, padL + plotW, yHw, pDashCyan);
 
         // Vertical grid: 0, 10, 20, 30
         int[] xTicks = {0, 10, 20, 30};
@@ -164,19 +166,19 @@ public class LoudnessCurveView extends View {
             canvas.drawLine(xProt, padT, xProt, padT + plotH, pDashAmber);
         }
 
-        // Smooth Bass (cyan) & Treble (amber) dB curves across 0..30 (120 segments)
+        // Smooth Bass (cyan) & Treble (amber) dB curves across 0..30 on 0..+20 dB scale
         bassPath.reset();
         treblePath.reset();
         fillPath.reset();
         int steps = 120;
         for (int i = 0; i <= steps; i++) {
             double v = (30.0d * i) / (double) steps;
-            double bDb = Math.max(0.0d, Math.min(12.0d, mgr.computeLoudnessBassDb(v)));
-            double tDb = Math.max(0.0d, Math.min(12.0d, mgr.computeLoudnessTrebleDb(v)));
+            double bDb = Math.max(0.0d, Math.min(20.0d, mgr.computeLoudnessBassDb(v)));
+            double tDb = Math.max(0.0d, Math.min(20.0d, mgr.computeLoudnessTrebleDb(v)));
 
             float x = padL + (float) ((v / 30.0d) * plotW);
-            float yB = padT + (float) ((1.0d - (bDb / 12.0d)) * plotH);
-            float yT = padT + (float) ((1.0d - (tDb / 12.0d)) * plotH);
+            float yB = padT + (float) ((1.0d - (bDb / 20.0d)) * plotH);
+            float yT = padT + (float) ((1.0d - (tDb / 20.0d)) * plotH);
 
             if (i == 0) {
                 bassPath.moveTo(x, yB);
@@ -199,11 +201,11 @@ public class LoudnessCurveView extends View {
         // Live MCU volume marker dots
         if (mgr.mcuVol >= 0) {
             double v = Math.max(0, Math.min(30, mgr.mcuVol));
-            double bDb = Math.max(0.0d, Math.min(12.0d, mgr.computeLoudnessBassDb(v)));
-            double tDb = Math.max(0.0d, Math.min(12.0d, mgr.computeLoudnessTrebleDb(v)));
+            double bDb = Math.max(0.0d, Math.min(20.0d, mgr.computeLoudnessBassDb(v)));
+            double tDb = Math.max(0.0d, Math.min(20.0d, mgr.computeLoudnessTrebleDb(v)));
             float mx = padL + (float) ((v / 30.0d) * plotW);
-            float myB = padT + (float) ((1.0d - (bDb / 12.0d)) * plotH);
-            float myT = padT + (float) ((1.0d - (tDb / 12.0d)) * plotH);
+            float myB = padT + (float) ((1.0d - (bDb / 20.0d)) * plotH);
+            float myT = padT + (float) ((1.0d - (tDb / 20.0d)) * plotH);
 
             boolean inProt = mgr.isHighVolProtectionEngaged();
             pDot.setColor(inProt ? COL_AMBER : COL_GREEN);
