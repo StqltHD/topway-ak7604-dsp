@@ -25,14 +25,14 @@ Android framework içindeki `android.tw.john.TWUtil` sınıfına Java reflection
 
 ## Özellikler
 
-* **Özelleştirilebilir Dinamik Loudness (Foreground Service — `+20 dB`'ye kadar Bas):**
+* **Özelleştirilebilir Dinamik Loudness (Foreground Service — `+20 dB`'ye kadar Bas & Tiz):**
   * Custom EQ moduna geçer (`cmd 0 = 1`) ve `what=515` üzerinden MCU ana sesini arka planda sürekli dinler.
   * AK7604'ün **30 baytlık sabit noktalı IIR biquad katsayılarını** (`1..8`. bantlar çift hassasiyet, `9..16`. bantlar tek hassasiyet, `fs = 48 kHz`, `Q = 1.4`) gerçek zamanlı hesaplayıp gönderir.
-  * **Otomatik Hardware Loudness Üst Üste Bindirme (`0..+20 dB` Bas, Headroom Shift Yok):** Orta sesleri/vokalleri kısmadan çalışır. `+12 dB`'ye kadar yalnızca EQ (`±12 dB`) kullanılır ve dahili Hardware Loudness kapalı (`write(257, 37, 0)`) kalır; `+12 dB` aşıldığında otomatik olarak Hardware Loudness Düşük (`cmd 37 = 1`, `12.1..+16 dB`) ve Yüksek (`cmd 37 = 2`, `16.1..+20 dB`) kademeleri EQ üzerine bindirilir, ses yükselince veya Yüksek Ses Koruması devreye girince otomatik kapatılır (önbellekli spam koruması).
-  * **Düşük Ses Eğimi (`Vol 1 → Vol Başlangıç`):** İki kademeli eğri için isteğe bağlı `Vol 1 Tepe Bas` (`0.0..+20.0 dB`) ve `Vol 1 Tepe Tiz` (`0.0..+12.0 dB`, `0.5 dB` adım).
+  * **Birleşik Otomatik Hardware Loudness Üst Üste Bindirme (`0..+20 dB` Bas & Tiz, Headroom Shift Yok):** Orta sesleri/vokalleri kısmadan çalışır. `peakTarget = max(Bas, Tiz)` üzerinden yönetilir: `+12 dB`'ye kadar yalnızca EQ (`±12 dB`) kullanılır ve dahili Hardware Loudness kapalı (`write(257, 37, 0)`) kalır; `+12 dB` aşıldığında otomatik olarak Hardware Loudness Düşük (`cmd 37 = 1`, `12.1..+16 dB`) ve Yüksek (`cmd 37 = 2`, `16.1..+20 dB`) kademeleri EQ üzerine bindirilir (HW ofseti hem Bas hem Tiz EQ hedeflerinden düşülür), ses yükselince veya Yüksek Ses Koruması devreye girince otomatik kapatılır (önbellekli spam koruması).
+  * **Düşük Ses Eğimi (`Vol 1 → Vol Başlangıç`):** İki kademeli eğri için isteğe bağlı `Vol 1 Tepe Bas` (`0.0..+20.0 dB`) ve `Vol 1 Tepe Tiz` (`0.0..+20.0 dB`, `0.5 dB` adım).
   * **Düşüş Hızı Modu:** **Otomatik (`Başlangıç–Bitiş`)** veya **Özel Eğim (`%1.0..%20.0 / kademe`)**.
   * **Eğri Şekli (Gamma):** `0.3..3.0` (`1.0` tam doğrusal, `< 1.0` başta hızlı, `> 1.0` başta yavaş).
-  * **Canlı `0..+20 dB` Eğri Grafiği:** Bas (mavi) ve Tiz (turuncu) eğrilerini, `+12 dB` HW Loudness eşik çizgisini, kırılma noktasını, Yüksek Ses Koruması bölgesini ve anlık MCU ses noktasını canlı çizen `Canvas` grafik.
+  * **Canlı `0..+20 dB` Eğri Grafiği:** Bas (mavi) ve Tiz (turuncu) eğrilerini `0..+20 dB` ölçeğinde, `+12 dB` HW Loudness eşik çizgisini, kırılma noktasını, Yüksek Ses Koruması bölgesini ve anlık MCU ses noktasını canlı çizen `Canvas` grafik.
 * **Yüksek Ses Koruması (Harman Modu — `Vol Bitiş` Üstü):**
   * **Dinamik HPF (`40–125 Hz`):** Ses `Vol Bitiş`'i geçip `30`'a doğru yükselirken Ön/Arka HPF'yi temel değerden hedefe (`40–125 Hz`) doğrusal olarak yükseltir (temel HPF'nin altına düşürmez; ses indiğinde temel değere geri döner).
   * **Alt Bas Kısma (`31–50 Hz`) & Mid-Bass Artışı (`80–125 Hz`):** Yüksek seste hoparlör zorlanmasını azaltırken vurucu mid-bass'ı korur (tizler `0 dB` kalır).
@@ -49,6 +49,9 @@ Android framework içindeki `android.tw.john.TWUtil` sınıfına Java reflection
 * **Açılışta Otomatik Başlama & Uyku-Uyanma MCU Senkronizasyonu:**
   * `BootReceiver` ile `BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED` ve `QUICKBOOT_POWERON` yayınlarında otomatik başlar.
   * `START_STICKY` ve sessiz (`IMPORTANCE_LOW`) ön plan servisi, `ACTION_SCREEN_ON` / `ACTION_USER_PRESENT` sonrası `1500 ms` bekleyip `TWUtil` bağlantısını doğrular/yeniler, `write(257, 255)` gönderir ve kayıtlı tüm DSP ayarlarını + aktif ses eğrisini MCU'ya yeniden uygular.
+* **Sıfır Bağımlılıklı Uygulama İçi Otomatik Güncelleyici:**
+  * Açılışta oturum başına 1 kez GitHub `releases/latest` sürümünü sessizce kontrol eder (saf `HttpURLConnection` + `org.json`, harici kütüphane yok) ve Sistem kartında manuel **"Güncelleme Kontrol Et"** butonu sunar.
+  * Yeni sürüm bulunduğunda `ak7604dsp.apk` dosyasını canlı indirme yüzdesiyle önbelleğe indirir ve harici kütüphanesiz `ApkFileProvider` (`ContentProvider`, `INTERNET` ve `REQUEST_INSTALL_PACKAGES` izinleri) üzerinden sistem kurulumunu doğrudan başlatır.
 
 ---
 

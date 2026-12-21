@@ -136,6 +136,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
             DspService.start(this);
         }
         refreshUi();
+        UpdateChecker.checkAutoOnce(this);
     }
 
     @Override
@@ -188,9 +189,9 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         header.setPadding(dp(4), 0, dp(4), dp(8));
 
         TextView title = new TextView(this);
-        title.setText("ak7604dsp");
+        title.setText("ak7604dsp  v" + UpdateChecker.getCurrentVersionName(this));
         title.setTextColor(COL_CYAN);
-        title.setTextSize(20f);
+        title.setTextSize(19f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(title);
 
@@ -436,7 +437,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         addDivider(cCtrl);
 
         TextView[] trebOut = new TextView[1];
-        sbMaxTreble = addSliderBlock(cCtrl, "Maks. Tiz Artışı (0.0 – +12.0 dB)", 24, COL_AMBER, trebOut, new SliderCallback() {
+        sbMaxTreble = addSliderBlock(cCtrl, "Maks. Tiz Artışı (0.0 – +20.0 dB)", 40, COL_AMBER, trebOut, new SliderCallback() {
             @Override
             public void onStep(int delta) {
                 mgr.setMaxTrebleHalfDb(mgr.maxTrebleHalfDb + delta, true);
@@ -502,7 +503,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         addDivider(lowSlopeContainer);
 
         TextView[] v1TrebOut = new TextView[1];
-        sbVol1Treble = addSliderBlock(lowSlopeContainer, "Vol 1 Tepe Tiz (0.0 – +12.0 dB)", 24, COL_AMBER, v1TrebOut, new SliderCallback() {
+        sbVol1Treble = addSliderBlock(lowSlopeContainer, "Vol 1 Tepe Tiz (0.0 – +20.0 dB)", 40, COL_AMBER, v1TrebOut, new SliderCallback() {
             @Override
             public void onStep(int delta) {
                 if (mgr.lowSlopeEnabled) {
@@ -760,6 +761,31 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         });
         autoRow.addView(swAutoStart);
         cAuto.addView(autoRow);
+        addDivider(cAuto);
+
+        LinearLayout updRow = new LinearLayout(this);
+        updRow.setOrientation(LinearLayout.HORIZONTAL);
+        updRow.setGravity(Gravity.CENTER_VERTICAL);
+        updRow.setPadding(dp(4), dp(2), dp(4), dp(2));
+
+        TextView tvVer = new TextView(this);
+        tvVer.setText("Yüklü Sürüm: v" + UpdateChecker.getCurrentVersionName(this));
+        tvVer.setTextColor(COL_SUB);
+        tvVer.setTextSize(14f);
+        tvVer.setTypeface(Typeface.DEFAULT_BOLD);
+        updRow.addView(tvVer, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnCheckUpd = makeButton("Güncelleme Kontrol Et", 14f, dp(46));
+        btnCheckUpd.setPadding(dp(18), 0, dp(18), 0);
+        btnCheckUpd.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                UpdateChecker.checkManual(MainActivity.this);
+            }
+        });
+        updRow.addView(btnCheckUpd);
+        cAuto.addView(updRow);
+
         page.addView(cAuto, cardLp());
 
         return page;

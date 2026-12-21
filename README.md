@@ -25,14 +25,14 @@ It communicates directly with the head unit MCU via Java reflection against Topw
 
 ## Features
 
-* **Customizable Dynamic Loudness (Foreground Service — up to `+20 dB` Bass):**
+* **Customizable Dynamic Loudness (Foreground Service — up to `+20 dB` Bass & Treble):**
   * Automatically switches to Custom EQ (`cmd 0 = 1`) and listens continuously to live MCU volume (`what=515`).
   * Computes exact **AK7604 fixed-point 30-byte IIR biquad coefficients** (double-precision on bands `1..8`, single-precision on bands `9..16`, `fs = 48 kHz`, `Q = 1.4`) in real time.
-  * **Automatic Hardware Loudness Stacking (`0..+20 dB` Bass, No Headroom Shift):** Keeps vocals/mids untouched. Uses pure EQ (`±12 dB`) with Hardware Loudness OFF (`write(257, 37, 0)`) up to `+12 dB`, automatically stacks Hardware Loudness Low (`cmd 37 = 1`, `12.1..+16 dB`) and High (`cmd 37 = 2`, `16.1..+20 dB`) above `+12 dB`, and turns it OFF automatically as volume rises or High-Volume Protection engages (with state caching to avoid MCU spam).
-  * **Low-Volume Slope (`Vol 1 → Vol Start`):** Optional two-stage knee with independent `Vol 1 Peak Bass` (`0.0..+20.0 dB`) and `Vol 1 Peak Treble` (`0.0..+12.0 dB`, `0.5 dB` step).
+  * **Unified Automatic Hardware Loudness Stacking (`0..+20 dB` Bass & Treble, No Headroom Shift):** Keeps vocals/mids untouched. Managed from `peakTarget = max(Bass, Treble)`: uses pure EQ (`±12 dB`) with Hardware Loudness OFF (`write(257, 37, 0)`) up to `+12 dB`, automatically stacks Hardware Loudness Low (`cmd 37 = 1`, `12.1..+16 dB`) and High (`cmd 37 = 2`, `16.1..+20 dB`) above `+12 dB` (subtracting the HW offset from both Bass and Treble EQ targets), and turns it OFF automatically when volume rises or High-Volume Protection engages (with state caching to avoid MCU spam).
+  * **Low-Volume Slope (`Vol 1 → Vol Start`):** Optional two-stage knee with independent `Vol 1 Peak Bass` (`0.0..+20.0 dB`) and `Vol 1 Peak Treble` (`0.0..+20.0 dB`, `0.5 dB` step).
   * **Decay Mode:** Choose between **Auto (`Vol Start → Vol End`)** or **Custom Slope (`%1.0..%20.0` per step)**.
   * **Curve Shape (Gamma):** Adjustable `0.3..3.0` (`1.0` linear, `< 1.0` fast initial drop, `> 1.0` slow initial drop).
-  * **Live `0..+20 dB` Curve Graph:** Real-time `Canvas` chart displaying both Bass and Treble curves, `+12 dB` Hardware Loudness stacking threshold, knee point, High-Volume Protection zone, and live MCU volume dot.
+  * **Live `0..+20 dB` Curve Graph:** Real-time `Canvas` chart displaying both Bass and Treble curves on a `0..+20 dB` scale, `+12 dB` Hardware Loudness stacking threshold, knee point, High-Volume Protection zone, and live MCU volume dot.
 * **High-Volume Protection (Harman Mode — Above `Vol End`):**
   * **Dynamic HPF (`40–125 Hz`):** Smoothly raises Front/Rear HPF from your baseline HPF up to the target (`40–125 Hz`) as volume climbs from `Vol End` to `30` (never lowers below your baseline HPF; immediately restores baseline when volume drops back).
   * **Sub-Bass Cut (`31–50 Hz`) & Mid-Bass Boost (`80–125 Hz`):** Protects door speakers from over-excursion while keeping punchy mid-bass at high volume (`treble` stays flat `0 dB`).
@@ -49,6 +49,9 @@ It communicates directly with the head unit MCU via Java reflection against Topw
 * **Auto-Start & Sleep/Wake MCU Resynchronization:**
   * `BootReceiver` listens to `BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`, and `QUICKBOOT_POWERON`.
   * `START_STICKY` silent (`IMPORTANCE_LOW`) Foreground Service listens to `ACTION_SCREEN_ON` and `ACTION_USER_PRESENT`, waits `1500 ms` for the MCU to wake, checks/reopens `TWUtil`, refreshes `write(257, 255)`, and re-applies all saved DSP settings and active volume curves.
+* **Zero-Dependency In-App GitHub Auto-Updater:**
+  * Silently checks GitHub `releases/latest` once per session on startup (pure `HttpURLConnection` + `org.json`, no external libraries) and includes a manual **Check for Updates** button in the System card.
+  * Downloads `ak7604dsp.apk` into app cache with a live progress percentage bar and launches the system installer directly via a lightweight `ApkFileProvider` (`ContentProvider`, using `INTERNET` and `REQUEST_INSTALL_PACKAGES`).
 
 ---
 
