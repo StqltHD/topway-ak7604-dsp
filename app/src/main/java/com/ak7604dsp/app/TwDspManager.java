@@ -48,9 +48,14 @@ public final class TwDspManager {
     private static final String KEY_AUTO_START = "auto_start_boot";
     private static final String KEY_BASE_FRONT_HPF = "base_front_hpf";
     private static final String KEY_BASE_REAR_HPF = "base_rear_hpf";
+    private static final String KEY_SUB_MGMT_ON = "sub_mgmt_on";             // default false (OFF)
+    private static final String KEY_SUB_MUTED = "sub_out_muted";             // default false (cmd 49: 0=Mute, 1..9=Active)
+    private static final String KEY_SUB_OUT_LEVEL = "sub_out_level";         // 1..9, default 9
     private static final String KEY_SUB_LPF = "saved_sub_lpf";
     private static final String KEY_SUB_GAIN = "saved_sub_gain";
     private static final String KEY_PHASE_MASK = "saved_phase_mask";
+    private static final String KEY_DYN_SUB_ON = "dyn_sub_boost_on";         // default false (OFF)
+    private static final String KEY_DYN_SUB_BOOST = "dyn_sub_boost_max";     // 0..60 (cmd 38 units)
     private static final String KEY_DELAY_PREFIX = "saved_delay_";
     private static final String KEY_DAC_FILTER = "saved_dac_filter";
 
@@ -104,15 +109,22 @@ public final class TwDspManager {
     public volatile boolean autoStartEnabled = true;
 
     // Live DSP state (AK7604)
-    public volatile int subGain = 60;          // cmd 38 (bArr[37]), 0..120
-    public volatile int subLpfIdx = 8;         // cmd 39 (bArr[38]), 0..10
-    public volatile int baseFrontHpf = 0;      // User baseline Front HPF (0..110)
-    public volatile int baseRearHpf = 0;       // User baseline Rear HPF (0..110)
-    public volatile int activeFrontHpf = 0;    // Actual Front HPF applied to MCU (cmd 42)
-    public volatile int activeRearHpf = 0;     // Actual Rear HPF applied to MCU (cmd 43)
-    public volatile int phaseBitmask = 0;      // cmd 44 (bArr[43]), Bit5 (32) = Sub 180°
-    public final int[] delays = new int[5];    // cmd 50..54 (bArr[49..53]), 0..12
-    public volatile int dacFilter = 0;         // cmd 55 (bArr[54]), 0..3
+    public volatile boolean subMgmtEnabled = false; // Master guard: when false, NO Sub commands are sent to MCU
+    public volatile boolean subMuted = false;       // cmd 49 (bArr[48]): 0 = Mute, subOutLevel (1..9) = Unmuted
+    public volatile int subOutLevel = 9;            // cmd 49 (bArr[48]), 1..9 (stock default 9)
+    public volatile int subGain = 60;               // Base Sub Gain: cmd 38 (bArr[37]), 0..120 (stock default 60)
+    public volatile int activeSubGain = 60;         // Actual Sub Gain sent to MCU (base + dynamic boost, 0..120)
+    public volatile int appliedSubBoost = 0;        // Active dynamic sub boost (+0..+60)
+    public volatile boolean dynSubEnabled = false;  // Optional low-volume dynamic sub boost (default OFF)
+    public volatile int dynSubBoostMax = 20;        // 0..60 units on cmd 38 (default +20)
+    public volatile int subLpfIdx = 5;              // cmd 39 (bArr[38]), 0..10 (default 5 = 80 Hz)
+    public volatile int baseFrontHpf = 0;           // User baseline Front HPF (0..110)
+    public volatile int baseRearHpf = 0;            // User baseline Rear HPF (0..110)
+    public volatile int activeFrontHpf = 0;         // Actual Front HPF applied to MCU (cmd 42)
+    public volatile int activeRearHpf = 0;          // Actual Rear HPF applied to MCU (cmd 43)
+    public volatile int phaseBitmask = 0;           // cmd 44 (bArr[43]), Bit5 (32) = Sub 180°
+    public final int[] delays = new int[5];         // cmd 50..54 (bArr[49..53]), 0..12
+    public volatile int dacFilter = 0;              // cmd 55 (bArr[54]), 0..3
 
     // Live MCU volume from what=515
     public volatile int mcuVol = -1;
@@ -153,6 +165,7 @@ public final class TwDspManager {
     private int lastSentFrontHpf = Integer.MIN_VALUE;
     private int lastSentRearHpf = Integer.MIN_VALUE;
     private int lastSentHwLoud = Integer.MIN_VALUE;
+    private int lastSentSubGain = Integer.MIN_VALUE;
     private final int[] lastSentBandTenths = {
             Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE,
             Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE
@@ -177,13 +190,17 @@ public final class TwDspManager {
     private final Runnable sendSubLpfTask = new Runnable() {
         @Override
         public void run() {
-            write3(257, 39, subLpfIdx);
+            if (subMgmtEnabled) {
+                write3(257, 39, subLpfIdx);
+            }
         }
     };
     private final Runnable sendSubGainTask = new Runnable() {
         @Override
         public void run() {
-            write3(257, 38, subGain);
+            if (subMgmtEnabled) {
+                applySubGainForCurrentVolume(false);
+            }
         }
     };
     private final Runnable sendDynamicTask = new Runnable() {
@@ -241,6 +258,12 @@ public final class TwDspManager {
         toneBassHalfDb = clamp(prefs.getInt(KEY_TONE_BASS_HALF, 0), -24, 24);
         toneTrebleHalfDb = clamp(prefs.getInt(KEY_TONE_TREBLE_HALF, 0), -24, 24);
 
+        subMgmtEnabled = prefs.getBoolean(KEY_SUB_MGMT_ON, false);
+        subMuted = prefs.getBoolean(KEY_SUB_MUTED, false);
+        subOutLevel = clamp(prefs.getInt(KEY_SUB_OUT_LEVEL, 9), 1, 9);
+        dynSubEnabled = prefs.getBoolean(KEY_DYN_SUB_ON, false);
+        dynSubBoostMax = clamp(prefs.getInt(KEY_DYN_SUB_BOOST, 20), 0, 60);
+
         if (prefs.contains(KEY_BASE_FRONT_HPF)) {
             baseFrontHpf = clamp(prefs.getInt(KEY_BASE_FRONT_HPF, 0), 0, 110);
             activeFrontHpf = baseFrontHpf;
@@ -250,10 +273,11 @@ public final class TwDspManager {
             activeRearHpf = baseRearHpf;
         }
         if (prefs.contains(KEY_SUB_LPF)) {
-            subLpfIdx = clamp(prefs.getInt(KEY_SUB_LPF, 8), 0, 10);
+            subLpfIdx = clamp(prefs.getInt(KEY_SUB_LPF, 5), 0, 10);
         }
         if (prefs.contains(KEY_SUB_GAIN)) {
             subGain = clamp(prefs.getInt(KEY_SUB_GAIN, 60), 0, 120);
+            activeSubGain = subGain;
         }
         if (prefs.contains(KEY_PHASE_MASK)) {
             phaseBitmask = prefs.getInt(KEY_PHASE_MASK, 0) & 0xFF;
@@ -288,6 +312,11 @@ public final class TwDspManager {
                 .putInt(KEY_PROT_MID_HALF, protMidBassHalfDb)
                 .putInt(KEY_TONE_BASS_HALF, toneBassHalfDb)
                 .putInt(KEY_TONE_TREBLE_HALF, toneTrebleHalfDb)
+                .putBoolean(KEY_SUB_MGMT_ON, subMgmtEnabled)
+                .putBoolean(KEY_SUB_MUTED, subMuted)
+                .putInt(KEY_SUB_OUT_LEVEL, subOutLevel)
+                .putBoolean(KEY_DYN_SUB_ON, dynSubEnabled)
+                .putInt(KEY_DYN_SUB_BOOST, dynSubBoostMax)
                 .apply();
     }
 
@@ -306,11 +335,11 @@ public final class TwDspManager {
     }
 
     public boolean isAnyDynamicFeatureEnabled() {
-        return dynLoudEnabled || highVolProtEnabled;
+        return dynLoudEnabled || highVolProtEnabled || (subMgmtEnabled && dynSubEnabled);
     }
 
     public boolean shouldKeepServiceRunning() {
-        return dynLoudEnabled || highVolProtEnabled || autoStartEnabled;
+        return isAnyDynamicFeatureEnabled() || autoStartEnabled;
     }
 
     public boolean isHighVolProtectionEngaged() {
@@ -390,6 +419,7 @@ public final class TwDspManager {
         lastSentFrontHpf = Integer.MIN_VALUE;
         lastSentRearHpf = Integer.MIN_VALUE;
         lastSentHwLoud = Integer.MIN_VALUE;
+        lastSentSubGain = Integer.MIN_VALUE;
         for (int i = 0; i < lastSentBandTenths.length; i++) {
             lastSentBandTenths[i] = Integer.MIN_VALUE;
         }
@@ -494,16 +524,14 @@ public final class TwDspManager {
 
     public synchronized void reapplySavedDspParams() {
         if (!opened || tw == null) return;
-        if (prefs.contains(KEY_SUB_LPF)) {
+        if (subMgmtEnabled) {
+            write3(257, 49, subMuted ? 0 : clamp(subOutLevel, 1, 9));
             write3(257, 39, subLpfIdx);
-        }
-        if (prefs.contains(KEY_SUB_GAIN)) {
-            write3(257, 38, subGain);
-        }
-        if (prefs.contains(KEY_PHASE_MASK)) {
             write3(257, 44, phaseBitmask & 0xFF);
+            applySubGainForCurrentVolume(true);
         }
-        for (int i = 0; i < 5; i++) {
+        int delayCount = subMgmtEnabled ? 5 : 4;
+        for (int i = 0; i < delayCount; i++) {
             if (prefs.contains(KEY_DELAY_PREFIX + i)) {
                 write3(257, 50 + i, delays[i]);
             }
@@ -552,8 +580,35 @@ public final class TwDspManager {
             byte[] b = (byte[]) msg.obj;
             if (b.length >= 55) {
                 if (!pendingWakeApply) {
-                    subGain = clamp(b[37] & 0xFF, 0, 120);
-                    subLpfIdx = clamp(b[38] & 0xFF, 0, 10);
+                    int mcuSubGain = clamp(b[37] & 0xFF, 0, 120);
+                    int mcuSubLpf = clamp(b[38] & 0xFF, 0, 10);
+                    int mcuPhase = b[43] & 0xFF;
+                    int mcuSubChLvl = clamp(b[48] & 0xFF, 0, 9);
+                    if (mcuSubChLvl > 0) {
+                        subOutLevel = mcuSubChLvl;
+                    }
+                    if (subMgmtEnabled) {
+                        activeSubGain = mcuSubGain;
+                        if (!dynSubEnabled || appliedSubBoost == 0) {
+                            subGain = mcuSubGain;
+                        }
+                        subLpfIdx = mcuSubLpf;
+                        phaseBitmask = (mcuPhase & ~32) | (phaseBitmask & 32);
+                    } else {
+                        if (!prefs.contains(KEY_SUB_GAIN)) {
+                            subGain = mcuSubGain;
+                            activeSubGain = mcuSubGain;
+                        }
+                        if (!prefs.contains(KEY_SUB_LPF)) {
+                            subLpfIdx = mcuSubLpf;
+                        }
+                        if (prefs.contains(KEY_PHASE_MASK)) {
+                            phaseBitmask = (mcuPhase & ~32) | (phaseBitmask & 32);
+                        } else {
+                            phaseBitmask = mcuPhase;
+                        }
+                    }
+
                     int mcuF = clamp(b[41] & 0xFF, 0, 110);
                     int mcuR = clamp(b[42] & 0xFF, 0, 110);
                     activeFrontHpf = mcuF;
@@ -564,7 +619,6 @@ public final class TwDspManager {
                         lastSentFrontHpf = mcuF;
                         lastSentRearHpf = mcuR;
                     }
-                    phaseBitmask = b[43] & 0xFF;
                     for (int i = 0; i < 5; i++) {
                         delays[i] = clamp(b[49 + i] & 0xFF, 0, 12);
                     }
@@ -628,15 +682,74 @@ public final class TwDspManager {
 
     // --- Crossover & Sub controls ---
 
+    public void setSubMgmtEnabled(boolean enabled) {
+        subMgmtEnabled = enabled;
+        savePrefs();
+        uiHandler.removeCallbacks(sendSubLpfTask);
+        uiHandler.removeCallbacks(sendSubGainTask);
+        if (enabled) {
+            saveDspParamInt(KEY_SUB_LPF, subLpfIdx);
+            saveDspParamInt(KEY_SUB_GAIN, subGain);
+            saveDspParamInt(KEY_PHASE_MASK, phaseBitmask);
+            write3(257, 49, subMuted ? 0 : clamp(subOutLevel, 1, 9));
+            write3(257, 39, subLpfIdx);
+            write3(257, 44, phaseBitmask & 0xFF);
+            applySubGainForCurrentVolume(true);
+        } else {
+            appliedSubBoost = 0;
+            activeSubGain = subGain;
+            lastSentSubGain = Integer.MIN_VALUE;
+        }
+        notifyListeners();
+    }
+
+    public void setSubMuted(boolean muted) {
+        subMuted = muted;
+        savePrefs();
+        if (subMgmtEnabled) {
+            write3(257, 49, subMuted ? 0 : clamp(subOutLevel, 1, 9));
+        }
+        notifyListeners();
+    }
+
+    public void setDynSubEnabled(boolean enabled) {
+        dynSubEnabled = enabled;
+        savePrefs();
+        int vol = (mcuVol >= 0) ? mcuVol : volStart;
+        updateSubPreview(vol);
+        if (subMgmtEnabled) {
+            applySubGainForCurrentVolume(true);
+        }
+        notifyListeners();
+    }
+
+    public void setDynSubBoostMax(int boostUnits, boolean immediate) {
+        dynSubBoostMax = clamp(boostUnits, 0, 60);
+        savePrefs();
+        int vol = (mcuVol >= 0) ? mcuVol : volStart;
+        updateSubPreview(vol);
+        if (subMgmtEnabled) {
+            uiHandler.removeCallbacks(sendSubGainTask);
+            if (immediate) {
+                applySubGainForCurrentVolume(false);
+            } else {
+                uiHandler.postDelayed(sendSubGainTask, DEBOUNCE_MS);
+            }
+        }
+        notifyListeners();
+    }
+
     public void setSubLpf(int idx, boolean immediate) {
         idx = clamp(idx, 0, 10);
         subLpfIdx = idx;
         saveDspParamInt(KEY_SUB_LPF, idx);
         uiHandler.removeCallbacks(sendSubLpfTask);
-        if (immediate) {
-            write3(257, 39, idx);
-        } else {
-            uiHandler.postDelayed(sendSubLpfTask, DEBOUNCE_MS);
+        if (subMgmtEnabled) {
+            if (immediate) {
+                write3(257, 39, idx);
+            } else {
+                uiHandler.postDelayed(sendSubLpfTask, DEBOUNCE_MS);
+            }
         }
         notifyListeners();
     }
@@ -673,11 +786,15 @@ public final class TwDspManager {
         val = clamp(val, 0, 120);
         subGain = val;
         saveDspParamInt(KEY_SUB_GAIN, val);
+        int vol = (mcuVol >= 0) ? mcuVol : volStart;
+        updateSubPreview(vol);
         uiHandler.removeCallbacks(sendSubGainTask);
-        if (immediate) {
-            write3(257, 38, val);
-        } else {
-            uiHandler.postDelayed(sendSubGainTask, DEBOUNCE_MS);
+        if (subMgmtEnabled) {
+            if (immediate) {
+                applySubGainForCurrentVolume(false);
+            } else {
+                uiHandler.postDelayed(sendSubGainTask, DEBOUNCE_MS);
+            }
         }
         notifyListeners();
     }
@@ -690,7 +807,9 @@ public final class TwDspManager {
         int next = inverted ? (phaseBitmask | 32) : (phaseBitmask & ~32);
         phaseBitmask = next & 0xFF;
         saveDspParamInt(KEY_PHASE_MASK, phaseBitmask);
-        write3(257, 44, phaseBitmask);
+        if (subMgmtEnabled) {
+            write3(257, 44, phaseBitmask);
+        }
         notifyListeners();
     }
 
@@ -701,7 +820,9 @@ public final class TwDspManager {
         step = clamp(step, 0, 12);
         delays[channelIdx] = step;
         saveDspParamInt(KEY_DELAY_PREFIX + channelIdx, step);
-        write3(257, 50 + channelIdx, step);
+        if (channelIdx != 4 || subMgmtEnabled) {
+            write3(257, 50 + channelIdx, step);
+        }
         notifyListeners();
     }
 
@@ -710,7 +831,9 @@ public final class TwDspManager {
         for (int i = 0; i < 5; i++) {
             delays[i] = 0;
             ed.putInt(KEY_DELAY_PREFIX + i, 0);
-            write3(257, 50 + i, 0);
+            if (i != 4 || subMgmtEnabled) {
+                write3(257, 50 + i, 0);
+            }
         }
         ed.apply();
         notifyListeners();
@@ -994,9 +1117,41 @@ public final class TwDspManager {
         return clamp(Math.max(baseHpf, calc), 0, 110);
     }
 
+    private int computeDesiredSubGain(int vol) {
+        if (!subMgmtEnabled || !dynSubEnabled || dynSubBoostMax <= 0) {
+            return subGain;
+        }
+        if (highVolProtEnabled && vol > volEnd) {
+            return subGain;
+        }
+        double factor = loudnessFactorForVolume(vol);
+        int boost = (int) Math.round(dynSubBoostMax * factor);
+        return clamp(subGain + boost, 0, 120);
+    }
+
+    private void updateSubPreview(int vol) {
+        int want = computeDesiredSubGain(vol);
+        activeSubGain = want;
+        appliedSubBoost = subMgmtEnabled ? (want - subGain) : 0;
+    }
+
+    private synchronized void applySubGainForCurrentVolume(boolean force) {
+        int vol = (mcuVol >= 0) ? mcuVol : volStart;
+        updateSubPreview(vol);
+        if (!subMgmtEnabled) {
+            return;
+        }
+        int want = activeSubGain;
+        if (force || want != lastSentSubGain) {
+            lastSentSubGain = want;
+            write3(257, 38, want);
+        }
+    }
+
     private void updateTelemetryPreview(int vol) {
         activeFrontHpf = computeDesiredHpf(baseFrontHpf, vol);
         activeRearHpf = computeDesiredHpf(baseRearHpf, vol);
+        updateSubPreview(vol);
         if (highVolProtEnabled && vol > volEnd) {
             appliedLoudRatio = 0.0d;
             appliedBassDb = 0.0d;
@@ -1044,6 +1199,9 @@ public final class TwDspManager {
      * and clamps every EQ band strictly to MCU's +-12.0 dB range without headroom shifting mids.
      */
     public synchronized void applyDynamicAudio(int vol, boolean force) {
+        // 0. Optional Dynamic Subwoofer Gain (strictly skipped unless subMgmtEnabled is ON)
+        applySubGainForCurrentVolume(force);
+
         // 1. Dynamic HPF (or restore to baseFrontHpf / baseRearHpf)
         int wantF = computeDesiredHpf(baseFrontHpf, vol);
         int wantR = computeDesiredHpf(baseRearHpf, vol);

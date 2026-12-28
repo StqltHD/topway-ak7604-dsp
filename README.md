@@ -39,10 +39,12 @@ It communicates directly with the head unit MCU via Java reflection against Topw
 * **Dedicated Bass / Treble (Tone) Tab:**
   * Clean, car-friendly **Bass (`-12.0..+12.0 dB`)** and **Treble (`-12.0..+12.0 dB`)** SeekBars (`0.5 dB` step with `− / +` buttons) plus a one-tap **Reset (`0.0 dB`)** button.
   * Merged into the unified central EQ calculation alongside Dynamic Loudness and High-Volume Protection (clamped to MCU `±12 dB`, never attenuating mids), persisted in `SharedPreferences`, and automatically restored on `BOOT_COMPLETED` and wake-from-sleep.
-* **Detailed Crossover & Subwoofer Controls:**
-  * **Front HPF (`cmd 42`) & Rear HPF (`cmd 43`):** Smooth `0..110` SeekBars with `− / +` fine tuning, debounced MCU writes, and real Hz + raw MCU readout.
-  * **Subwoofer LPF (`cmd 39`):** `25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250 Hz` (`0..10`) SeekBar + `− / +`.
-  * **Sub Level (`cmd 38`, `0..120`)** & **Sub Phase `0° / 180°`** (`cmd 44`, Bit 5 = `32`).
+* **Clean 5-Tab Automotive Layout (`Crossover` | `Subwoofer` | `Loudness` | `Bass / Treble` | `Time & DAC`):**
+  * **Front & Rear Crossover Tab (`Kesim`):** Dedicated exclusively to **Front HPF (`cmd 42`)** and **Rear HPF (`cmd 43`)** with smooth `0..110` SeekBars, `− / +` fine tuning, debounced MCU writes, and real Hz + raw MCU readout.
+* **Dedicated Subwoofer Management Tab (Default: OFF):**
+  * **Safe Master Guard:** Disabled by default — no Subwoofer commands (`cmd 38, 39, 44, 49, 54`) are sent to the MCU (including on boot or wake-from-sleep) until explicitly enabled.
+  * **AK7604 Hardware Controls:** **Sub Output / Mute (`cmd 49`, `0..9`)**, **Sub Base Gain (`cmd 38`, `0..120`)**, **Sub LPF (`cmd 39`, `25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250 Hz`)**, and **Sub Phase `0° / 180°` (`cmd 44`, Bit 5 = `32`)** while preserving door speaker phase bits (`0..3`). All settings persist in `SharedPreferences` and auto-restore on `BOOT_COMPLETED` and wake-from-sleep when enabled.
+  * **Optional Dynamic Sub Boost (Default: OFF, `+0..+60` units):** Gradually boosts `SUB OUT` gain (`cmd 38`) at low volumes in parallel with the Dynamic Loudness curve, smoothly returning to base level as volume rises (with live active Sub gain shown in the foreground service notification).
 * **Time Alignment & AK7604 DAC Digital Filter:**
   * Per-channel delay (`FL/FR/RL/RR/Sub`, `cmd 50..54`, `0..12` steps, `0.5 ms / 17 cm` per step) + one-tap reset.
   * AK7604 DAC roll-off filter selector (`cmd 55`: Sharp, Slow, Short Delay Sharp, Short Delay Slow).

@@ -39,10 +39,12 @@ Android framework içindeki `android.tw.john.TWUtil` sınıfına Java reflection
 * **Ayrı "Bas / Tiz" (Tone) Sekmesi:**
   * Sade, araç ekranına uygun **Bas (`-12.0..+12.0 dB`)** ve **Tiz (`-12.0..+12.0 dB`)** sürgüleri (`0.5 dB` adımlı, `− / +` butonlu) ve tek dokunuşla **Sıfırla (`0.0 dB`)** düğmesi.
   * Dinamik Loudness ve Yüksek Ses Koruması ile tek merkezi EQ hesabında ofset olarak birleşir (orta sesler kısılmaz, MCU `±12 dB` sınırında kırpılır), `SharedPreferences` içinde saklanır ve `BOOT_COMPLETED` / uyku-uyanma sonrası otomatik geri yüklenir.
-* **Detaylı Kesim Frekansları (Crossover) & Subwoofer:**
-  * **Ön HPF (`cmd 42`) & Arka HPF (`cmd 43`):** `0..110` arası akıcı `SeekBar` + `− / +`, debounce koruması ve gerçek Hz + MCU değeri gösterimi.
-  * **Subwoofer LPF (`cmd 39`):** `25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250 Hz` (`0..10`) `SeekBar` + `− / +`.
-  * **Sub Seviyesi (`cmd 38`, `0..120`)** ve **Sub Faz `0° / 180°`** (`cmd 44`, Bit 5 = `32`).
+* **Ayrıştırılmış 5 Sekmeli Araç Arayüzü (`Kesim` | `Subwoofer` | `Loudness` | `Bas / Tiz` | `Zaman & DAC`):**
+  * **Ön & Arka Kesim Sekmesi (`Kesim`):** Yalnızca **Ön HPF (`cmd 42`)** ve **Arka HPF (`cmd 43`)** için `0..110` arası akıcı `SeekBar` + `− / +`, debounce koruması ve gerçek Hz + MCU değeri gösterimi.
+* **Yeni Subwoofer Sekmesi (Varsayılan: Kapalı):**
+  * **Güvenli Ana Kilit:** Varsayılan olarak kapalıdır; kullanıcı aktif edene kadar (açılış ve uyku-uyanma dönüşü dahil) MCU'ya hiçbir Subwoofer komutu (`cmd 38, 39, 44, 49, 54`) gönderilmez.
+  * **AK7604 Donanım Kontrolleri:** **Sub Çıkış / Mute (`cmd 49`, `0..9`)**, **Sub Temel Kazanç (`cmd 38`, `0..120`)**, **Sub LPF (`cmd 39`, `25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250 Hz`)** ve kapı hoparlör faz bitlerini (`0..3`) koruyan **Sub Faz `0° / 180°` (`cmd 44`, Bit 5 = `32`)**. Tüm ayarlar `SharedPreferences` içinde saklanır ve yalnızca Subwoofer yönetimi açıkken `BOOT_COMPLETED` / uyku-uyanma sonrası otomatik uygulanır.
+  * **Dinamik Sub Artışı (Opsiyonel, Varsayılan: Kapalı, `+0..+60` birim):** Düşük ses kademelerinde mevcut Dinamik Loudness eğrisine paralel olarak `SUB OUT` kazancını (`cmd 38`) kademeli artırır, ses yükseldikçe temel seviyeye indirir ve arka plan bildirim satırında anlık aktif Sub kazancını gösterir.
 * **Zaman Hizalama & AK7604 DAC Dijital Filtresi:**
   * Kanal bazlı gecikme (`FL/FR/RL/RR/Sub`, `cmd 50..54`, `0..12` adım, `1 adım = 0.5 ms / 17 cm`) ve tek tuşla sıfırlama.
   * AK7604 DAC roll-off filtre seçici (`cmd 55`: Sharp, Slow, Short Delay Sharp, Short Delay Slow).

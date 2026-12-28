@@ -44,22 +44,32 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
     private TwDspManager mgr;
     private boolean updatingControls = false;
 
-    // Header & Tabs
+    // Header & Tabs (5 tabs: Kesim, Subwoofer, Loudness, Bas / Tiz, Zaman & DAC)
     private TextView tvStatus;
     private TextView tvHeaderVol;
-    private final TextView[] tabBtns = new TextView[4];
-    private final View[] tabPages = new View[4];
+    private final TextView[] tabBtns = new TextView[5];
+    private final View[] tabPages = new View[5];
 
-    // Tab 0: Crossover SeekBars
-    private SeekBar sbSubLpf;
-    private TextView tvSubLpf;
+    // Tab 0: Crossover SeekBars (Front & Rear HPF)
     private SeekBar sbFrontHpf;
     private TextView tvFrontHpf;
     private SeekBar sbRearHpf;
     private TextView tvRearHpf;
+
+    // Tab 1: Subwoofer Management (Default OFF)
+    private Switch swSubMgmt;
+    private TextView tvSubLiveStatus;
+    private LinearLayout subControlsWrap;
+    private TextView btnSubMute;
+    private TextView btnSubPhase;
     private SeekBar sbSubGain;
     private TextView tvSubGain;
-    private TextView btnSubPhase;
+    private SeekBar sbSubLpf;
+    private TextView tvSubLpf;
+    private Switch swDynSub;
+    private LinearLayout dynSubSliderWrap;
+    private SeekBar sbDynSubBoost;
+    private TextView tvDynSubBoost;
 
     // Tab 1: Customizable Dynamic Loudness + High-Volume Protection
     private TextView tvLoudVol;
@@ -107,7 +117,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
     private SeekBar sbToneTreble;
     private TextView tvToneTreble;
 
-    // Tab 3: Time Alignment & DAC
+    // Tab 4: Time Alignment & DAC
     private final TextView[] delayValTexts = new TextView[5];
     private final TextView[] dacBtns = new TextView[4];
 
@@ -234,12 +244,13 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tabRowLp.bottomMargin = dp(10);
 
-        String[] tabTitles = {"Kesim", "Loudness", "Bas / Tiz", "Zaman & DAC"};
-        for (int i = 0; i < 4; i++) {
+        String[] tabTitles = {"Kesim", "Subwoofer", "Loudness", "Bas / Tiz", "Zaman & DAC"};
+        for (int i = 0; i < 5; i++) {
             final int idx = i;
-            TextView tb = makeButton(tabTitles[i], 14.5f, dp(50));
+            TextView tb = makeButton(tabTitles[i], 14f, dp(50));
+            tb.setSingleLine(true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), 1f);
-            if (i > 0) lp.leftMargin = dp(6);
+            if (i > 0) lp.leftMargin = dp(5);
             tb.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -254,10 +265,11 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
         // 3. Tab Pages
         FrameLayout content = new FrameLayout(this);
         tabPages[0] = wrapScroll(buildCrossoverPage());
-        tabPages[1] = wrapScroll(buildLoudnessPage());
-        tabPages[2] = wrapScroll(buildTonePage());
-        tabPages[3] = wrapScroll(buildTimeDacPage());
-        for (int i = 0; i < 4; i++) {
+        tabPages[1] = wrapScroll(buildSubwooferPage());
+        tabPages[2] = wrapScroll(buildLoudnessPage());
+        tabPages[3] = wrapScroll(buildTonePage());
+        tabPages[4] = wrapScroll(buildTimeDacPage());
+        for (int i = 0; i < 5; i++) {
             content.addView(tabPages[i], new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -277,34 +289,17 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
     }
 
     private void selectTab(int idx) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             tabPages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
             styleButton(tabBtns[i], i == idx, COL_CYAN);
         }
     }
 
-    // ==================== TAB 1: CROSSOVER (SEEKBARS) ====================
+    // ==================== TAB 0: CROSSOVER (FRONT & REAR HPF) ====================
 
     private View buildCrossoverPage() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-
-        // Subwoofer LPF (0..10)
-        LinearLayout cLpf = makeCard(null);
-        TextView[] lpfOut = new TextView[1];
-        sbSubLpf = addSliderBlock(cLpf, "Subwoofer LPF (Alçak Geçiren — cmd 39)", 10, COL_CYAN, lpfOut, new SliderCallback() {
-            @Override
-            public void onStep(int delta) {
-                mgr.setSubLpf(mgr.subLpfIdx + delta, true);
-            }
-
-            @Override
-            public void onProgress(int progress, boolean isStop) {
-                mgr.setSubLpf(progress, isStop);
-            }
-        });
-        tvSubLpf = lpfOut[0];
-        page.addView(cLpf, cardLp());
 
         // Front HPF (0..110) — sets baseFrontHpf
         LinearLayout cFront = makeCard(null);
@@ -338,36 +333,206 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
             }
         });
         tvRearHpf = rOut[0];
+
+        TextView hpfNote = new TextView(this);
+        hpfNote.setText("Not: Topway AK7604 MCU protokolünde kesim eğimi (12/24 dB/oct slope) sabit donanım filtresidir. "
+                + "Subwoofer LPF, seviye ve faz kontrolleri üstteki \"Subwoofer\" sekmesindedir.");
+        hpfNote.setTextColor(COL_SUB);
+        hpfNote.setTextSize(12.5f);
+        hpfNote.setPadding(dp(4), dp(10), dp(4), 0);
+        cRear.addView(hpfNote);
         page.addView(cRear, cardLp());
 
-        // Sub Gain (0..120) & Sub Phase (Bit 5 = 32)
-        LinearLayout cSub = makeCard(null);
+        return page;
+    }
+
+    // ==================== TAB 1: SUBWOOFER MANAGEMENT (DEFAULT OFF) ====================
+
+    private View buildSubwooferPage() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: Master Subwoofer Management Toggle (Default OFF)
+        LinearLayout cMaster = makeCard(null);
+        LinearLayout mRow = new LinearLayout(this);
+        mRow.setOrientation(LinearLayout.HORIZONTAL);
+        mRow.setGravity(Gravity.CENTER_VERTICAL);
+        mRow.setPadding(dp(4), dp(2), dp(4), dp(6));
+
+        LinearLayout mCol = new LinearLayout(this);
+        mCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView mTitle = new TextView(this);
+        mTitle.setText("Subwoofer Yönetimi Aktif");
+        mTitle.setTextColor(COL_TEXT);
+        mTitle.setTextSize(16.5f);
+        mTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        mCol.addView(mTitle);
+
+        TextView mSub = new TextView(this);
+        mSub.setText("Varsayılan olarak kapalıdır. Siz açana kadar (açılış ve uyku dönüşü dahil) MCU'ya hiçbir SUB komutu gönderilmez.");
+        mSub.setTextColor(COL_SUB);
+        mSub.setTextSize(12.5f);
+        mSub.setPadding(0, dp(3), dp(8), 0);
+        mCol.addView(mSub);
+
+        mRow.addView(mCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        swSubMgmt = new Switch(this);
+        swSubMgmt.setScaleX(1.35f);
+        swSubMgmt.setScaleY(1.35f);
+        swSubMgmt.setPadding(dp(8), dp(8), dp(8), dp(8));
+        swSubMgmt.setTrackTintList(ColorStateList.valueOf(COL_BORDER));
+        swSubMgmt.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (!updatingControls) {
+                    mgr.setSubMgmtEnabled(isChecked);
+                    syncForegroundService();
+                }
+            }
+        });
+        mRow.addView(swSubMgmt);
+        cMaster.addView(mRow);
+
+        tvSubLiveStatus = new TextView(this);
+        tvSubLiveStatus.setTextColor(COL_SUB);
+        tvSubLiveStatus.setTextSize(13f);
+        tvSubLiveStatus.setTypeface(Typeface.DEFAULT_BOLD);
+        tvSubLiveStatus.setGravity(Gravity.CENTER);
+        tvSubLiveStatus.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tvSubLiveStatus.setBackground(makeRounded(COL_BG, COL_BORDER, 8));
+        cMaster.addView(tvSubLiveStatus);
+
+        page.addView(cMaster, cardLp());
+
+        // Container for controls below master toggle
+        subControlsWrap = new LinearLayout(this);
+        subControlsWrap.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 2: Sub Output Mute, Phase, Base Gain & LPF
+        LinearLayout cSub = makeCard("AK7604 Subwoofer Çıkışı, Kazanç, LPF & Faz");
+
+        LinearLayout actionRow = makeRow(dp(10));
+        btnSubMute = makeButton("SUB Çıkışı: AÇIK (9/9)", 14.5f, dp(50));
+        btnSubMute.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!mgr.subMgmtEnabled) return;
+                mgr.setSubMuted(!mgr.subMuted);
+            }
+        });
+        actionRow.addView(btnSubMute, weightLp(0, dp(50)));
+
+        btnSubPhase = makeButton("Faz: 0° (Normal)", 14.5f, dp(50));
+        btnSubPhase.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!mgr.subMgmtEnabled) return;
+                mgr.setSubPhaseInverted(!mgr.isSubPhaseInverted());
+            }
+        });
+        actionRow.addView(btnSubPhase, weightLp(dp(8), dp(50)));
+        cSub.addView(actionRow);
+
         TextView[] gOut = new TextView[1];
-        sbSubGain = addSliderBlock(cSub, "Subwoofer Seviyesi (0..120 — cmd 38)", 120, COL_AMBER, gOut, new SliderCallback() {
+        sbSubGain = addSliderBlock(cSub, "Subwoofer Temel Seviyesi (0..120 — cmd 38)", 120, COL_AMBER, gOut, new SliderCallback() {
             @Override
             public void onStep(int delta) {
+                if (!mgr.subMgmtEnabled) return;
                 mgr.setSubGain(mgr.subGain + delta, true);
             }
 
             @Override
             public void onProgress(int progress, boolean isStop) {
+                if (!mgr.subMgmtEnabled) return;
                 mgr.setSubGain(progress, isStop);
             }
         });
         tvSubGain = gOut[0];
+        addDivider(cSub);
 
-        btnSubPhase = makeButton("Subwoofer Fazı: 0° (Normal)", 15f, dp(50));
-        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
-        pLp.topMargin = dp(8);
-        btnSubPhase.setOnClickListener(new View.OnClickListener() {
+        TextView[] lpfOut = new TextView[1];
+        sbSubLpf = addSliderBlock(cSub, "Subwoofer LPF Kesim Frekansı (25–250 Hz — cmd 39)", 10, COL_CYAN, lpfOut, new SliderCallback() {
             @Override
-            public void onClick(View v) {
-                mgr.setSubPhaseInverted(!mgr.isSubPhaseInverted());
+            public void onStep(int delta) {
+                if (!mgr.subMgmtEnabled) return;
+                mgr.setSubLpf(mgr.subLpfIdx + delta, true);
+            }
+
+            @Override
+            public void onProgress(int progress, boolean isStop) {
+                if (!mgr.subMgmtEnabled) return;
+                mgr.setSubLpf(progress, isStop);
             }
         });
-        cSub.addView(btnSubPhase, pLp);
-        page.addView(cSub, cardLp());
+        tvSubLpf = lpfOut[0];
+        subControlsWrap.addView(cSub, cardLp());
+
+        // Card 3: Optional Dynamic Sub Boost (Default OFF)
+        LinearLayout cDynSub = makeCard(null);
+        LinearLayout dsRow = new LinearLayout(this);
+        dsRow.setOrientation(LinearLayout.HORIZONTAL);
+        dsRow.setGravity(Gravity.CENTER_VERTICAL);
+        dsRow.setPadding(dp(4), dp(2), dp(4), dp(8));
+
+        LinearLayout dsCol = new LinearLayout(this);
+        dsCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView dsTitle = new TextView(this);
+        dsTitle.setText("Dinamik Sub Artışı (Düşük Ses Desteği)");
+        dsTitle.setTextColor(COL_TEXT);
+        dsTitle.setTextSize(15.5f);
+        dsTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        dsCol.addView(dsTitle);
+
+        TextView dsSub = new TextView(this);
+        dsSub.setText("Düşük seslerde (0..Vol Başlangıç) Dinamik Loudness eğrisine paralel olarak SUB kazancını artırır, ses yükseldikçe temel seviyeye indirir.");
+        dsSub.setTextColor(COL_SUB);
+        dsSub.setTextSize(12f);
+        dsSub.setPadding(0, dp(2), dp(8), 0);
+        dsCol.addView(dsSub);
+
+        dsRow.addView(dsCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        swDynSub = new Switch(this);
+        swDynSub.setScaleX(1.35f);
+        swDynSub.setScaleY(1.35f);
+        swDynSub.setPadding(dp(8), dp(8), dp(8), dp(8));
+        swDynSub.setTrackTintList(ColorStateList.valueOf(COL_BORDER));
+        swDynSub.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (!updatingControls && mgr.subMgmtEnabled) {
+                    mgr.setDynSubEnabled(isChecked);
+                    syncForegroundService();
+                }
+            }
+        });
+        dsRow.addView(swDynSub);
+        cDynSub.addView(dsRow);
+
+        dynSubSliderWrap = new LinearLayout(this);
+        dynSubSliderWrap.setOrientation(LinearLayout.VERTICAL);
+        TextView[] dsbOut = new TextView[1];
+        sbDynSubBoost = addSliderBlock(dynSubSliderWrap, "Maks. Dinamik Sub Artışı (+0 .. +60 Birim)", 60, COL_GREEN, dsbOut, new SliderCallback() {
+            @Override
+            public void onStep(int delta) {
+                if (!mgr.subMgmtEnabled || !mgr.dynSubEnabled) return;
+                mgr.setDynSubBoostMax(mgr.dynSubBoostMax + delta, true);
+            }
+
+            @Override
+            public void onProgress(int progress, boolean isStop) {
+                if (!mgr.subMgmtEnabled || !mgr.dynSubEnabled) return;
+                mgr.setDynSubBoostMax(progress, isStop);
+            }
+        });
+        tvDynSubBoost = dsbOut[0];
+        cDynSub.addView(dynSubSliderWrap);
+
+        subControlsWrap.addView(cDynSub, cardLp());
+        page.addView(subControlsWrap);
 
         return page;
     }
@@ -979,10 +1144,7 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
             String volText = (mgr.mcuVol >= 0) ? (mgr.mcuVol + " / " + mgr.mcuMaxVol) : ("-- / " + mgr.mcuMaxVol);
             tvHeaderVol.setText("Ses: " + volText);
 
-            // Tab 0: Crossover SeekBars (show base HPF, and active override if protection engaged)
-            sbSubLpf.setProgress(mgr.subLpfIdx);
-            tvSubLpf.setText(TwDspManager.formatSubLpfLabel(mgr.subLpfIdx));
-
+            // Tab 0: Crossover SeekBars (Front & Rear HPF)
             sbFrontHpf.setProgress(mgr.baseFrontHpf);
             String fLabel = TwDspManager.formatHpfLabel(mgr.baseFrontHpf);
             if (mgr.activeFrontHpf != mgr.baseFrontHpf) {
@@ -997,12 +1159,55 @@ public class MainActivity extends Activity implements TwDspManager.StateListener
             }
             tvRearHpf.setText(rLabel);
 
-            sbSubGain.setProgress(mgr.subGain);
-            tvSubGain.setText(mgr.subGain + " / 120");
+            // Tab 1: Subwoofer Management (Default OFF)
+            boolean subOn = mgr.subMgmtEnabled;
+            swSubMgmt.setChecked(subOn);
+            swSubMgmt.setThumbTintList(ColorStateList.valueOf(subOn ? COL_GREEN : COL_SUB));
+            subControlsWrap.setAlpha(subOn ? 1.0f : 0.40f);
+
+            boolean muted = mgr.subMuted;
+            btnSubMute.setText(muted
+                    ? "SUB Çıkışı: MUTE (cmd 49 = 0)"
+                    : ("SUB Çıkışı: AÇIK (cmd 49 = " + mgr.subOutLevel + "/9)"));
+            styleButton(btnSubMute, muted, COL_RED);
 
             boolean inv = mgr.isSubPhaseInverted();
-            btnSubPhase.setText(inv ? "Subwoofer Fazı: 180° (Ters)" : "Subwoofer Fazı: 0° (Normal)");
+            btnSubPhase.setText(inv ? "Faz: 180° (Ters)" : "Faz: 0° (Normal)");
             styleButton(btnSubPhase, inv, COL_AMBER);
+
+            sbSubGain.setEnabled(subOn);
+            sbSubGain.setProgress(mgr.subGain);
+            if (subOn && mgr.dynSubEnabled && mgr.appliedSubBoost > 0) {
+                tvSubGain.setText(mgr.subGain + " + " + mgr.appliedSubBoost + " → " + mgr.activeSubGain + " / 120");
+            } else {
+                tvSubGain.setText(mgr.subGain + " / 120");
+            }
+
+            sbSubLpf.setEnabled(subOn);
+            sbSubLpf.setProgress(mgr.subLpfIdx);
+            tvSubLpf.setText(TwDspManager.formatSubLpfLabel(mgr.subLpfIdx));
+
+            swDynSub.setEnabled(subOn);
+            swDynSub.setChecked(mgr.dynSubEnabled);
+            swDynSub.setThumbTintList(ColorStateList.valueOf(
+                    (subOn && mgr.dynSubEnabled) ? COL_GREEN : COL_SUB));
+            dynSubSliderWrap.setAlpha((subOn && mgr.dynSubEnabled) ? 1.0f : 0.42f);
+            sbDynSubBoost.setEnabled(subOn && mgr.dynSubEnabled);
+            sbDynSubBoost.setProgress(mgr.dynSubBoostMax);
+            tvDynSubBoost.setText("+" + mgr.dynSubBoostMax + " birim");
+
+            if (!subOn) {
+                tvSubLiveStatus.setText("Durum: Kapalı — MCU'ya hiçbir Subwoofer komutu gönderilmiyor");
+                tvSubLiveStatus.setTextColor(COL_SUB);
+            } else {
+                String outTxt = muted ? "MUTE (0)" : ("Açık (" + mgr.subOutLevel + "/9)");
+                String lpfTxt = TwDspManager.SUB_LPF_HZ[mgr.subLpfIdx] + " Hz";
+                String phTxt = inv ? "180°" : "0°";
+                tvSubLiveStatus.setText(String.format(Locale.US,
+                        "Aktif  |  Çıkış: %s  |  SUB Kazanç: %d / 120  |  LPF: %s  |  Faz: %s",
+                        outTxt, mgr.activeSubGain, lpfTxt, phTxt));
+                tvSubLiveStatus.setTextColor(muted ? COL_RED : COL_GREEN);
+            }
 
             // Tab 1: Live Telemetry & Active MCU Values
             tvLoudVol.setText(volText);
